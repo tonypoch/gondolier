@@ -1,0 +1,142 @@
+package httpx
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"time"
+)
+
+const (
+	HeaderUser      = "X-GONDOLIER-USER"
+	HeaderGondolier = "X-GONDOLIER-USER"
+	HeaderRequestID = "X-Request-Id"
+)
+
+// ErrorResponse is the standard Gondolier HTTP error payload.
+type ErrorResponse struct {
+	Timestamp int64  `json:"timestamp"`
+	Status    int    `json:"status"`
+	Error     string `json:"error"`
+	Message   string `json:"message"`
+}
+
+// HealthResponse is the standard service health response.
+type HealthResponse struct {
+	Service string `json:"service"`
+	Status  string `json:"status"`
+	Version string `json:"version"`
+	Uptime  string `json:"uptime,omitempty"`
+}
+
+// WriteJSON serializes v as JSON with the given HTTP status code.
+func WriteJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if v == nil {
+		return
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// WriteError writes a structured JSON error response.
+func WriteError(w http.ResponseWriter, status int, msg string) {
+	WriteJSON(w, status, ErrorResponse{
+		Timestamp: time.Now().UnixMilli(),
+		Status:    status,
+		Error:     http.StatusText(status),
+		Message:   msg,
+	})
+}
+
+// DecodeJSON decodes the request body into dst.
+func DecodeJSON(r *http.Request, dst any) error {
+	defer r.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+	if err != nil {
+		return err
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	return json.Unmarshal(body, dst)
+}
+
+// UserFromRequest extracts the Gondolier acting user header.
+func UserFromRequest(r *http.Request) string {
+	if u := r.Header.Get(HeaderUser); u != "" {
+		return u
+	}
+	if u := r.Header.Get(HeaderGondolier); u != "" {
+		return u
+	}
+	return "anonymous"
+}
+
+// NewID generates a random 16-byte hex ID (ULID/UUID-like short identifier).
+func NewID() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Wrap applies standard CORS, request ID, recovery, and structured logging middleware.
+func Wrap(serviceName string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GONDOLIER-USER, X-Request-Id")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		reqID := r.Header.Get(HeaderRequestID)
+		if reqID == "" {
+			reqID = NewID()[:12]
+		}
+		w.Header().Set(HeaderRequestID, reqID)
+
+		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.Error("panic recovered",
+					"service", serviceName,
+					"method", r.Method,
+					"path", r.URL.Path,
+					"panic", rec,
+					"stack", string(debug.Stack()),
+				)
+				WriteError(rw, http.StatusInternalServerError, "internal server error")
+			}
+		}()
+
+		h.ServeHTTP(rw, r)
+
+		if r.URL.Path != "/health" {
+			slog.Debug("http request",
+				"service", serviceName,
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", rw.status,
+				"duration_ms", time.Since(start).Milliseconds(),
+			)
+		}
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}

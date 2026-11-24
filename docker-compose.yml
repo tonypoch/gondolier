@@ -1,0 +1,209 @@
+x-service-common: &service-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  networks:
+    - gondolier-net
+
+services:
+  archivio:
+    <<: *service-common
+    command: ["service", "archivio"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+    volumes: ["gondolier-data:/var/lib/gondolier"]
+    ports: ["7104:7104"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7104/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  vaporetto:
+    <<: *service-common
+    command: ["service", "vaporetto"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+    volumes: ["gondolier-data:/var/lib/gondolier"]
+    ports: ["7103:7103"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7103/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  consiglio:
+    <<: *service-common
+    command: ["service", "consiglio"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+      GONDOLIER_ARCHIVIO_URL: http://archivio:7104
+      GONDOLIER_VAPORETTO_URL: http://vaporetto:7103
+    depends_on:
+      archivio: { condition: service_healthy }
+      vaporetto: { condition: service_healthy }
+    ports: ["7108:7108"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7108/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  murano:
+    <<: *service-common
+    command: ["service", "murano"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+    ports: ["7107:7107"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7107/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  arsenale:
+    <<: *service-common
+    command: ["service", "arsenale"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+      GONDOLIER_CAMPANILE_URL: http://campanile:7105
+    ports: ["7106:7106"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7106/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  vedetta:
+    <<: *service-common
+    command: ["service", "vedetta"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+      GONDOLIER_ARCHIVIO_URL: http://archivio:7104
+    depends_on:
+      archivio: { condition: service_healthy }
+    ports: ["7109:7109"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7109/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  campanile:
+    <<: *service-common
+    command: ["service", "campanile"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+      GONDOLIER_ARCHIVIO_URL: http://archivio:7104
+      GONDOLIER_DOGE_URL: http://doge:7102
+    depends_on:
+      archivio: { condition: service_healthy }
+    ports: ["7105:7105"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7105/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  doge:
+    <<: *service-common
+    command: ["service", "doge"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+      GONDOLIER_ARCHIVIO_URL: http://archivio:7104
+      GONDOLIER_VAPORETTO_URL: http://vaporetto:7103
+      GONDOLIER_CAMPANILE_URL: http://campanile:7105
+      GONDOLIER_ARSENALE_URL: http://arsenale:7106
+      GONDOLIER_MURANO_URL: http://murano:7107
+      GONDOLIER_VEDETTA_URL: http://vedetta:7109
+    depends_on:
+      archivio: { condition: service_healthy }
+      vaporetto: { condition: service_healthy }
+      murano: { condition: service_healthy }
+      vedetta: { condition: service_healthy }
+    ports: ["7102:7102"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7102/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ancora:
+    <<: *service-common
+    command: ["service", "ancora"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DATA_DIR: /var/lib/gondolier
+      GONDOLIER_ARCHIVIO_URL: http://archivio:7104
+      GONDOLIER_VAPORETTO_URL: http://vaporetto:7103
+    depends_on:
+      archivio: { condition: service_healthy }
+      vaporetto: { condition: service_healthy }
+    ports: ["7110:7110"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7110/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  dogana:
+    <<: *service-common
+    command: ["service", "dogana"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_ARCHIVIO_URL: http://archivio:7104
+      GONDOLIER_VAPORETTO_URL: http://vaporetto:7103
+      GONDOLIER_DOGE_URL: http://doge:7102
+      GONDOLIER_CAMPANILE_URL: http://campanile:7105
+      GONDOLIER_ARSENALE_URL: http://arsenale:7106
+      GONDOLIER_MURANO_URL: http://murano:7107
+      GONDOLIER_CONSIGLIO_URL: http://consiglio:7108
+      GONDOLIER_VEDETTA_URL: http://vedetta:7109
+      GONDOLIER_ANCORA_URL: http://ancora:7110
+    depends_on:
+      archivio: { condition: service_healthy }
+      vaporetto: { condition: service_healthy }
+      doge: { condition: service_healthy }
+      campanile: { condition: service_healthy }
+      arsenale: { condition: service_healthy }
+      murano: { condition: service_healthy }
+      consiglio: { condition: service_healthy }
+      vedetta: { condition: service_healthy }
+      ancora: { condition: service_healthy }
+    ports: ["7101:7101"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7101/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  piazza:
+    <<: *service-common
+    command: ["service", "piazza"]
+    environment:
+      GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_DOGANA_URL: http://dogana:7101
+    depends_on:
+      dogana: { condition: service_healthy }
+    ports: ["7100:7100"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7100/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  gondolier-net:
+    driver: bridge
+
+volumes:
+  gondolier-data:

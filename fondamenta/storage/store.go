@@ -1,0 +1,162 @@
+package storage
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+)
+
+// Store is a thread-safe, versioned generic JSON document store backed by disk (or in-memory when dir == "").
+type Store[T any] struct {
+	mu      sync.RWMutex
+	path    string
+	items   map[string]T
+	history map[string][]T
+}
+
+// persistedState is the on-disk snapshot format.
+type persistedState[T any] struct {
+	Items   map[string]T   `json:"items"`
+	History map[string][]T `json:"history,omitempty"`
+}
+
+// New creates or loads a Store. If dir is empty, the store operates purely in memory.
+func New[T any](dir, filename string) (*Store[T], error) {
+	s := &Store[T]{
+		items:   make(map[string]T),
+		history: make(map[string][]T),
+	}
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		s.path = filepath.Join(dir, filename)
+		if data, err := os.ReadFile(s.path); err == nil && len(data) > 0 {
+			var ps persistedState[T]
+			if err := json.Unmarshal(data, &ps); err == nil {
+				if ps.Items != nil {
+					s.items = ps.Items
+				}
+				if ps.History != nil {
+					s.history = ps.History
+				}
+			}
+		}
+	}
+	return s, nil
+}
+
+// Put stores an item under key, appending the new revision to its version history.
+func (s *Store[T]) Put(key string, val T) error {
+	cloned := cloneValue(val)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[key] = cloned
+	s.history[key] = append(s.history[key], cloneValue(cloned))
+	if len(s.history[key]) > 50 {
+		s.history[key] = s.history[key][len(s.history[key])-50:]
+	}
+	return s.flushLocked()
+}
+
+// PutNoHistory stores an item without growing history (useful for rapidly mutating runtime executions).
+func (s *Store[T]) PutNoHistory(key string, val T) error {
+	cloned := cloneValue(val)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[key] = cloned
+	return s.flushLocked()
+}
+
+// Get retrieves an isolated copy of an item by key.
+func (s *Store[T]) Get(key string) (T, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	v, ok := s.items[key]
+	if !ok {
+		return v, false
+	}
+	return cloneValue(v), true
+}
+
+// Delete removes an item by key.
+func (s *Store[T]) Delete(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.items, key)
+	return s.flushLocked()
+}
+
+// List returns isolated copies of all items sorted by key.
+func (s *Store[T]) List() []T {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	keys := make([]string, 0, len(s.items))
+	for k := range s.items {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]T, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, cloneValue(s.items[k]))
+	}
+	return out
+}
+
+// History returns isolated copies of the revision history for a key (newest first, matching Archivio).
+func (s *Store[T]) History(key string, limit int) []T {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	h := s.history[key]
+	if len(h) == 0 {
+		return nil
+	}
+	n := len(h)
+	if limit > 0 && limit < n {
+		n = limit
+	}
+	out := make([]T, 0, n)
+	for i := len(h) - 1; i >= len(h)-n; i-- {
+		out = append(out, cloneValue(h[i]))
+	}
+	return out
+}
+
+func cloneValue[T any](v T) T {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var out T
+	if err := json.Unmarshal(b, &out); err != nil {
+		return v
+	}
+	return out
+}
+
+// Count returns the number of stored items.
+func (s *Store[T]) Count() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.items)
+}
+
+func (s *Store[T]) flushLocked() error {
+	if s.path == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(persistedState[T]{
+		Items:   s.items,
+		History: s.history,
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}

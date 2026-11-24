@@ -1,0 +1,1180 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gondolier — Continuous Delivery</title>
+<style>
+  /* Color palette + Light & Dark theme variables */
+  :root, [data-theme="light"] {
+    --gdl-header-bg: #142536;
+    --gdl-header-border: #27425c;
+    --gdl-header-text: #e8eff5;
+    --gdl-header-muted: #9bb3c9;
+    --gdl-header-input: #0d1a27;
+
+    --gdl-sidebar-bg: #eef1f5;
+    --gdl-sidebar-hover: #e1e7ee;
+    --gdl-sidebar-active-bg: #ffffff;
+    --gdl-sidebar-text: #2c3e50;
+    --gdl-sidebar-muted: #64748b;
+
+    --gdl-canvas-bg: #f6f8fa;
+    --gdl-surface: #ffffff;
+    --gdl-surface-alt: #f1f4f8;
+    --gdl-border: #d5dce4;
+    --gdl-border-strong: #b8c4d0;
+    --gdl-text: #1e293b;
+    --gdl-muted: #5c6c7f;
+    --gdl-code-bg: #f3f5f8;
+
+    --gdl-primary: #14699c;
+    --gdl-primary-hover: #0f547d;
+    --gdl-accent: #0065ff;
+
+    /* Status colors */
+    --gdl-ok: #00875a;
+    --gdl-ok-bg: #e3fcef;
+    --gdl-run: #0065ff;
+    --gdl-run-bg: #deebff;
+    --gdl-warn: #ff991f;
+    --gdl-warn-bg: #fffae6;
+    --gdl-err: #de350b;
+    --gdl-err-bg: #ffebe6;
+    --gdl-disabled: #8993a4;
+    --gdl-disabled-bg: #ebecf0;
+    --shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+  }
+
+  [data-theme="dark"] {
+    --gdl-header-bg: #0b1520;
+    --gdl-header-border: #1e3148;
+    --gdl-header-text: #e6eef8;
+    --gdl-header-muted: #8ca4bf;
+    --gdl-header-input: #132234;
+
+    --gdl-sidebar-bg: #101b29;
+    --gdl-sidebar-hover: #17263a;
+    --gdl-sidebar-active-bg: #1b2d44;
+    --gdl-sidebar-text: #dbe7f5;
+    --gdl-sidebar-muted: #7f95b0;
+
+    --gdl-canvas-bg: #0c141f;
+    --gdl-surface: #142030;
+    --gdl-surface-alt: #1a293d;
+    --gdl-border: #253852;
+    --gdl-border-strong: #354f73;
+    --gdl-text: #e5edf7;
+    --gdl-muted: #8ea3be;
+    --gdl-code-bg: #0a111a;
+
+    --gdl-primary: #2b8cc4;
+    --gdl-primary-hover: #3ca0db;
+    --gdl-accent: #4c9aff;
+
+    --gdl-ok: #22a06b;
+    --gdl-ok-bg: rgba(34, 160, 107, 0.18);
+    --gdl-run: #388bff;
+    --gdl-run-bg: rgba(56, 139, 255, 0.2);
+    --gdl-warn: #f59e0b;
+    --gdl-warn-bg: rgba(245, 158, 11, 0.18);
+    --gdl-err: #ef4444;
+    --gdl-err-bg: rgba(239, 68, 68, 0.2);
+    --gdl-disabled: #64748b;
+    --gdl-disabled-bg: rgba(100, 116, 139, 0.2);
+    --shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--gdl-canvas-bg); color: var(--gdl-text); font-size: 13px;
+  }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+
+  /* Global Top Navbar */
+  header.app-header {
+    height: 46px; flex-shrink: 0;
+    background: var(--gdl-header-bg);
+    border-bottom: 1px solid var(--gdl-header-border);
+    color: var(--gdl-header-text);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; gap: 16px; z-index: 30;
+  }
+  .header-left, .header-right { display: flex; align-items: center; gap: 14px; }
+  .gdl-logo {
+    display: flex; align-items: center; gap: 9px; font-weight: 700;
+    font-size: 15px; letter-spacing: 1.5px; color: #fff; text-decoration: none; cursor: pointer;
+  }
+  .gdl-logo svg { width: 22px; height: 22px; fill: #4bb8e8; }
+  .header-nav-link {
+    color: var(--gdl-header-muted); font-weight: 600; font-size: 12px;
+    text-transform: uppercase; letter-spacing: 0.6px; cursor: pointer;
+    padding: 4px 8px; border-radius: 3px; border: none; background: transparent;
+  }
+  .header-nav-link:hover, .header-nav-link.active { color: #fff; background: rgba(255,255,255,0.09); }
+  .global-search {
+    position: relative; width: 260px;
+  }
+  .global-search input {
+    width: 100%; background: var(--gdl-header-input); border: 1px solid var(--gdl-header-border);
+    color: var(--gdl-header-text); padding: 5px 10px; border-radius: 3px; font-size: 12px;
+  }
+  .global-search input::placeholder { color: var(--gdl-header-muted); }
+  .search-dropdown {
+    position: absolute; top: 34px; left: 0; right: 0; background: var(--gdl-surface);
+    border: 1px solid var(--gdl-border-strong); border-radius: 4px; box-shadow: var(--shadow);
+    max-height: 260px; overflow-y: auto; z-index: 60; color: var(--gdl-text);
+  }
+  .search-item { padding: 7px 10px; border-bottom: 1px solid var(--gdl-border); cursor: pointer; font-size: 12px; }
+  .search-item:hover { background: var(--gdl-surface-alt); }
+  .theme-toggle {
+    background: rgba(255,255,255,0.1); border: 1px solid var(--gdl-header-border);
+    color: var(--gdl-header-text); padding: 4px 10px; border-radius: 3px;
+    cursor: pointer; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px;
+  }
+  .theme-toggle:hover { background: rgba(255,255,255,0.18); }
+  .user-pill {
+    font-size: 12px; color: var(--gdl-header-muted); display: flex; align-items: center; gap: 6px;
+  }
+
+  /* Application Sub-Header Bar */
+  .app-subheader {
+    height: 40px; flex-shrink: 0;
+    background: var(--gdl-surface); border-bottom: 1px solid var(--gdl-border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px;
+  }
+  .app-breadcrumb { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; }
+  .app-breadcrumb select {
+    font-size: 14px; font-weight: 700; padding: 3px 8px; width: auto;
+    background: var(--gdl-surface-alt); border: 1px solid var(--gdl-border); color: var(--gdl-primary);
+    border-radius: 3px;
+  }
+
+  /* Workspace Shell: Left App Nav + Main Content */
+  .workspace { display: flex; flex: 1; overflow: hidden; }
+  aside.gdl-sidebar {
+    width: 195px; flex-shrink: 0;
+    background: var(--gdl-sidebar-bg); border-right: 1px solid var(--gdl-border);
+    display: flex; flex-direction: column; padding-top: 8px;
+  }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px 10px 16px; border: none; border-left: 4px solid transparent;
+    background: transparent; color: var(--gdl-sidebar-text);
+    font-size: 13px; font-weight: 600; cursor: pointer; text-align: left; width: 100%;
+  }
+  .nav-item:hover { background: var(--gdl-sidebar-hover); }
+  .nav-item.active {
+    background: var(--gdl-sidebar-active-bg);
+    border-left-color: var(--gdl-primary);
+    color: var(--gdl-primary);
+  }
+  .nav-count {
+    background: var(--gdl-surface-alt); border: 1px solid var(--gdl-border);
+    color: var(--gdl-muted); border-radius: 10px; padding: 1px 7px; font-size: 11px;
+  }
+
+  main.gdl-main { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+  .pane-pad { padding: 18px 22px; }
+
+  /* Cards, Panels, Buttons, Forms */
+  .gdl-panel {
+    background: var(--gdl-surface); border: 1px solid var(--gdl-border);
+    border-radius: 3px; box-shadow: var(--shadow); margin-bottom: 14px;
+  }
+  .gdl-panel-header {
+    padding: 10px 14px; background: var(--gdl-surface-alt);
+    border-bottom: 1px solid var(--gdl-border);
+    display: flex; justify-content: space-between; align-items: center;
+    font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;
+    color: var(--gdl-muted);
+  }
+  .gdl-panel-body { padding: 14px; }
+
+  input, select, textarea {
+    background: var(--gdl-surface); border: 1px solid var(--gdl-border-strong);
+    color: var(--gdl-text); padding: 6px 9px; border-radius: 3px; font-size: 13px; width: 100%;
+    font-family: inherit;
+  }
+  textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; min-height: 120px; }
+
+  .btn {
+    background: var(--gdl-primary); color: #fff; border: 1px solid transparent;
+    padding: 6px 12px; border-radius: 3px; cursor: pointer; font-weight: 600; font-size: 12px;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .btn:hover { background: var(--gdl-primary-hover); }
+  .btn-default {
+    background: var(--gdl-surface); color: var(--gdl-text); border-color: var(--gdl-border-strong);
+  }
+  .btn-default:hover { background: var(--gdl-surface-alt); }
+  .btn-ok { background: var(--gdl-ok); color: #fff; }
+  .btn-err { background: var(--gdl-err); color: #fff; }
+  .btn-warn { background: var(--gdl-warn); color: #111; }
+  .btn-xs { padding: 3px 8px; font-size: 11px; }
+
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--gdl-muted); }
+  .hidden { display: none !important; }
+
+  /* Status Pills */
+  .status-label {
+    display: inline-block; padding: 2px 7px; border-radius: 2px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;
+  }
+  .st-ok { background: var(--gdl-ok-bg); color: var(--gdl-ok); border: 1px solid var(--gdl-ok); }
+  .st-run { background: var(--gdl-run-bg); color: var(--gdl-run); border: 1px solid var(--gdl-run); }
+  .st-warn { background: var(--gdl-warn-bg); color: var(--gdl-warn); border: 1px solid var(--gdl-warn); }
+  .st-err { background: var(--gdl-err-bg); color: var(--gdl-err); border: 1px solid var(--gdl-err); }
+  .st-dis { background: var(--gdl-disabled-bg); color: var(--gdl-disabled); border: 1px solid var(--gdl-disabled); }
+
+  /* Account Tag Badge (prod=red, staging=yellow, dev/local=blue/green) */
+  .account-tag {
+    display: inline-block; padding: 2px 6px; font-size: 10px; font-weight: 700;
+    text-transform: uppercase; border-radius: 2px; color: #fff; background: #2c6aa0; letter-spacing: 0.4px;
+  }
+  .account-tag.prod { background: #c9372c; }
+  .account-tag.staging, .account-tag.k8s { background: #b36b00; }
+
+  /* Pipeline Execution Row & Stage Bar */
+  .execution-group {
+    background: var(--gdl-surface); border: 1px solid var(--gdl-border);
+    border-radius: 3px; margin-bottom: 14px; box-shadow: var(--shadow);
+  }
+  .execution-group-header {
+    padding: 10px 14px; background: var(--gdl-surface-alt);
+    border-bottom: 1px solid var(--gdl-border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .execution-row {
+    padding: 12px 14px; border-bottom: 1px solid var(--gdl-border);
+  }
+  .execution-row:last-child { border-bottom: none; }
+  .gdl-stages {
+    display: flex; gap: 4px; margin-top: 10px; align-items: stretch;
+  }
+  .gdl-stage-bar {
+    flex: 1; min-width: 90px; cursor: pointer;
+    border-radius: 2px; padding: 6px 9px;
+    border-top: 6px solid var(--gdl-disabled);
+    background: var(--gdl-surface-alt);
+    border-left: 1px solid var(--gdl-border);
+    border-right: 1px solid var(--gdl-border);
+    border-bottom: 1px solid var(--gdl-border);
+    transition: transform .1s;
+  }
+  .gdl-stage-bar:hover { filter: brightness(0.97); }
+  .gdl-stage-bar.selected { outline: 2px solid var(--gdl-accent); }
+  .gdl-stage-bar.SUCCEEDED { border-top-color: var(--gdl-ok); }
+  .gdl-stage-bar.RUNNING {
+    border-top-color: var(--gdl-run);
+    background-image: repeating-linear-gradient(
+      -45deg, transparent, transparent 8px, rgba(0, 101, 255, 0.07) 8px, rgba(0, 101, 255, 0.07) 16px
+    );
+  }
+  .gdl-stage-bar.PAUSED, .gdl-stage-bar.MANUAL { border-top-color: var(--gdl-warn); }
+  .gdl-stage-bar.TERMINAL, .gdl-stage-bar.STOPPED, .gdl-stage-bar.CANCELED { border-top-color: var(--gdl-err); }
+  .stage-drawer {
+    margin-top: 10px; padding: 12px; background: var(--gdl-surface-alt);
+    border: 1px solid var(--gdl-border-strong); border-radius: 3px;
+  }
+
+  /* 3-Pane Clusters View (Filter Rail | Cluster Rollups + Chiclets | Inspector) */
+  .clusters-layout {
+    display: grid; grid-template-columns: 210px 1fr 310px; flex: 1; min-height: calc(100vh - 86px);
+  }
+  .clusters-filter {
+    background: var(--gdl-surface); border-right: 1px solid var(--gdl-border); padding: 14px;
+  }
+  .clusters-canvas { padding: 16px; overflow-y: auto; }
+  .clusters-inspector {
+    background: var(--gdl-surface); border-left: 1px solid var(--gdl-border); padding: 14px; overflow-y: auto;
+  }
+  .cluster-Pod {
+    background: var(--gdl-surface); border: 1px solid var(--gdl-border);
+    border-radius: 3px; margin-bottom: 12px; box-shadow: var(--shadow);
+  }
+  .cluster-pod-header {
+    padding: 8px 12px; background: var(--gdl-surface-alt); border-bottom: 1px solid var(--gdl-border);
+    display: flex; justify-content: space-between; align-items: center; font-weight: 700;
+  }
+  .sg-row {
+    padding: 10px 12px; border-bottom: 1px solid var(--gdl-border); cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  }
+  .sg-row:last-child { border-bottom: none; }
+  .sg-row:hover { background: var(--gdl-surface-alt); }
+  .sg-row.active { background: var(--gdl-run-bg); border-left: 3px solid var(--gdl-primary); }
+  /* Instance Health Chiclets */
+  .chiclets { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+  .chiclet {
+    width: 12px; height: 14px; border-radius: 2px; display: inline-block;
+    background: var(--gdl-ok); border: 1px solid rgba(0,0,0,0.18);
+  }
+  .chiclet.OutOfService, .chiclet.Disabled { background: var(--gdl-disabled); }
+  .chiclet.Down { background: var(--gdl-err); }
+  .chiclet.Starting { background: var(--gdl-warn); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--gdl-border); }
+  th {
+    background: var(--gdl-surface-alt); color: var(--gdl-muted);
+    font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
+  }
+  pre {
+    background: var(--gdl-code-bg); border: 1px solid var(--gdl-border);
+    padding: 10px; border-radius: 3px; overflow-x: auto; font-size: 11.5px; margin: 6px 0 0;
+  }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .kpi-box {
+    background: var(--gdl-surface); border: 1px solid var(--gdl-border);
+    border-top: 3px solid var(--gdl-primary); border-radius: 3px; padding: 12px 14px;
+  }
+  .kpi-num { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .toast {
+    position: fixed; right: 18px; bottom: 18px; background: var(--gdl-header-bg); color: #fff;
+    border-left: 4px solid #4bb8e8; padding: 10px 15px; border-radius: 3px;
+    font-size: 12.5px; box-shadow: 0 4px 16px rgba(0,0,0,.35); display: none; z-index: 90;
+  }
+</style>
+</head>
+<body>
+
+<!-- Top Global Navigation Header -->
+<header class="app-header">
+  <div class="header-left">
+    <div class="gdl-logo" onclick="switchView('pipelines')">
+      <svg viewBox="0 0 24 24"><path d="M12 2L4 19l8-4 8 4L12 2zm0 4.8l4.3 9.2L12 13.8 7.7 16 12 6.8z"/></svg>
+      <span>GONDOLIER</span>
+    </div>
+    <button class="header-nav-link" onclick="switchView('apps')">Applications</button>
+    <button class="header-nav-link" onclick="switchView('clusters')">Infrastructure</button>
+    <button class="header-nav-link" onclick="switchView('config')">System Status</button>
+    <div class="global-search">
+      <input id="globalSearchInput" placeholder="Search clusters, server groups..." oninput="onGlobalSearch(this.value)">
+      <div id="searchResults" class="search-dropdown hidden"></div>
+    </div>
+  </div>
+  <div class="header-right">
+    <button class="theme-toggle" id="themeBtn" onclick="toggleTheme()" title="Switch Light / Dark theme">
+      <span id="themeIcon">🌙</span> <span id="themeLabel">Dark Theme</span>
+    </button>
+    <div class="user-pill">
+      <span class="account-tag">CONSIGLIO</span>
+      <strong style="color:#fff;">admin</strong>
+    </div>
+  </div>
+</header>
+
+<!-- Application Context Bar -->
+<div class="app-subheader">
+  <div class="app-breadcrumb">
+    <span class="muted" style="font-weight:600; font-size:12px; text-transform:uppercase;">Application</span>
+    <select id="appSelector" onchange="onAppChange()"></select>
+    <span class="muted" id="appMetaText" style="font-size:12px; font-weight:400;"></span>
+  </div>
+  <div class="row">
+    <span class="muted" id="meshSummary" style="font-size:12px;"></span>
+    <button class="btn btn-default btn-xs" onclick="refreshAll()">↻ Refresh</button>
+  </div>
+</div>
+
+<!-- Main Workspace -->
+<div class="workspace">
+  <aside class="gdl-sidebar">
+    <button class="nav-item active" data-view="pipelines" onclick="switchView('pipelines')">
+      <span>Pipelines</span><span class="nav-count" id="cnt-pipelines">0</span>
+    </button>
+    <button class="nav-item" data-view="clusters" onclick="switchView('clusters')">
+      <span>Clusters</span><span class="nav-count" id="cnt-clusters">0</span>
+    </button>
+    <button class="nav-item" data-view="canary" onclick="switchView('canary')">
+      <span>Canary</span><span class="nav-count">ACA</span>
+    </button>
+    <button class="nav-item" data-view="delivery" onclick="switchView('delivery')">
+      <span>Environments</span><span class="nav-count">Ancora</span>
+    </button>
+    <button class="nav-item" data-view="tasks" onclick="switchView('tasks')">
+      <span>Tasks &amp; Events</span><span class="nav-count" id="cnt-events">0</span>
+    </button>
+    <button class="nav-item" data-view="apps" onclick="switchView('apps')">
+      <span>Applications</span><span class="nav-count" id="cnt-apps">0</span>
+    </button>
+    <button class="nav-item" data-view="config" onclick="switchView('config')">
+      <span>Config &amp; Health</span><span class="nav-count" id="cnt-svcs">10/10</span>
+    </button>
+  </aside>
+
+  <main class="gdl-main">
+
+    <!-- 1. PIPELINES VIEW (Doge Execution Timeline + Stage Graph) -->
+    <section id="view-pipelines" class="pane-pad">
+      <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+        <div class="row">
+          <strong style="font-size:16px;">Continuous Delivery Pipelines</strong>
+        </div>
+        <div class="row">
+          <button class="btn btn-default" onclick="togglePipelineEditor()">Configure / New Pipeline JSON</button>
+        </div>
+      </div>
+
+      <div id="pipelineEditorPanel" class="gdl-panel hidden">
+        <div class="gdl-panel-header">
+          <span>Pipeline JSON Editor (Archivio)</span>
+          <div class="row">
+            <button class="btn btn-default btn-xs" onclick="loadTemplate('cd')">Preset: Bake → Deploy → Canary</button>
+            <button class="btn btn-default btn-xs" onclick="loadTemplate('approval')">Preset: Manual Judgment</button>
+            <button class="btn btn-default btn-xs" onclick="loadTemplate('k8s')">Preset: K8s Manifest</button>
+          </div>
+        </div>
+        <div class="gdl-panel-body">
+          <textarea id="pipelineJson"></textarea>
+          <div class="row" style="margin-top:8px;">
+            <button class="btn" onclick="savePipeline()">Save Pipeline</button>
+            <button class="btn btn-default" onclick="togglePipelineEditor()">Close</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="pipelinesContainer"></div>
+    </section>
+
+    <!-- 2. CLUSTERS VIEW (3-Pane Topology: Filter Rail | Chiclets | Right Inspector) -->
+    <section id="view-clusters" class="clusters-layout hidden">
+      <div class="clusters-filter">
+        <div style="font-weight:700; text-transform:uppercase; font-size:11px; color:var(--gdl-muted); margin-bottom:10px;">Filter Clusters</div>
+        <input id="clusterFilterText" placeholder="Filter by stack / image..." oninput="renderClustersView()" style="margin-bottom:12px;">
+        <div style="font-weight:700; font-size:11px; color:var(--gdl-muted); margin-bottom:6px;">ACCOUNTS</div>
+        <div id="accountFilterList" style="margin-bottom:16px;"></div>
+
+        <hr style="border:none; border-top:1px solid var(--gdl-border); margin:14px 0;">
+        <div style="font-weight:700; font-size:11px; color:var(--gdl-muted); margin-bottom:8px;">CREATE SERVER GROUP</div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          <select id="depAccount"></select>
+          <input id="depStack" value="prod" placeholder="Stack (e.g. prod)">
+          <input id="depImage" value="gondolier/api:v1.1.0" placeholder="Artifact / Image">
+          <input id="depDesired" type="number" value="3" placeholder="Instances">
+          <select id="depStrategy">
+            <option value="redblack">Strategy: Red/Black</option>
+            <option value="highlander">Strategy: Highlander</option>
+            <option value="none">Strategy: None</option>
+          </select>
+          <button class="btn" onclick="quickDeploy()">+ Deploy Server Group</button>
+        </div>
+      </div>
+
+      <div class="clusters-canvas">
+        <div id="clustersRollup"></div>
+      </div>
+
+      <div class="clusters-inspector" id="sgInspector">
+        <div class="muted" style="text-align:center; margin-top:40px;">
+          Select a Server Group to inspect instance chiclets, capacity, and execute Vaporetto actions.
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. CANARY VIEW (Vedetta Automated Canary Analysis) -->
+    <section id="view-canary" class="pane-pad hidden">
+      <div class="gdl-panel">
+        <div class="gdl-panel-header">
+          <span>Vedetta Automated Canary Analysis (MannWhitneyJudge-v1.0 · Mann-Whitney U)</span>
+          <div class="row">
+            <button class="btn btn-ok btn-xs" onclick="runCanary('healthy')">▶ Run Baseline=Canary (Pass)</button>
+            <button class="btn btn-warn btn-xs" onclick="runCanary('marginal')">▶ Run Latency Regression (Marginal)</button>
+            <button class="btn btn-err btn-xs" onclick="runCanary('degraded')">▶ Run 5xx Spike (Fail)</button>
+          </div>
+        </div>
+        <div class="gdl-panel-body" id="canaryResult">
+          <div class="muted">Trigger an ad-hoc canary run above to compare baseline and experiment metric distributions.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. MANAGED DELIVERY / ENVIRONMENTS (Ancora) -->
+    <section id="view-delivery" class="pane-pad hidden">
+      <div class="gdl-panel">
+        <div class="gdl-panel-header">
+          <span>Managed Delivery Declarative Environments (Ancora)</span>
+          <button class="btn btn-xs" onclick="forceReconcile()">↻ Force Drift Reconcile</button>
+        </div>
+        <div class="gdl-panel-body" id="deliveryView"></div>
+      </div>
+    </section>
+
+    <!-- 5. TASKS, CI BUILDS & CAMPANILE EVENTS -->
+    <section id="view-tasks" class="pane-pad hidden">
+      <div class="row" style="align-items:stretch; gap:14px;">
+        <div class="gdl-panel" style="flex:1;">
+          <div class="gdl-panel-header"><span>Arsenale CI Build Trigger</span></div>
+          <div class="gdl-panel-body row">
+            <input id="ciMaster" value="gondolier-ci" style="max-width:140px;">
+            <input id="ciJob" value="gondolier-demo-build" style="flex:1;">
+            <button class="btn" onclick="triggerBuild()">Start Build</button>
+          </div>
+        </div>
+        <div class="gdl-panel" style="flex:1;">
+          <div class="gdl-panel-header"><span>Campanile Inbound Webhook</span></div>
+          <div class="gdl-panel-body row">
+            <input id="whSource" value="github" style="max-width:130px;">
+            <input id="whRef" value="main" placeholder="branch" style="flex:1;">
+            <button class="btn" onclick="fireWebhook()">Send Event</button>
+          </div>
+        </div>
+      </div>
+      <div class="gdl-panel">
+        <div class="gdl-panel-header"><span>Campanile Event Stream &amp; Dispatched Notifications</span></div>
+        <div class="gdl-panel-body"><pre id="eventsPre">Loading...</pre></div>
+      </div>
+    </section>
+
+    <!-- 6. APPLICATIONS DIRECTORY (Archivio) -->
+    <section id="view-apps" class="pane-pad hidden">
+      <div class="gdl-panel">
+        <div class="gdl-panel-header"><span>New Application</span></div>
+        <div class="gdl-panel-body row">
+          <input id="newAppName" placeholder="Application name (e.g. billing)" style="max-width:190px;">
+          <input id="newAppEmail" placeholder="owner@company.io" style="max-width:210px;">
+          <input id="newAppDesc" placeholder="Description" style="flex:1;">
+          <button class="btn" onclick="createApp()">Create Application</button>
+        </div>
+      </div>
+      <div class="gdl-panel">
+        <div class="gdl-panel-header"><span>All Applications</span></div>
+        <table>
+          <thead><tr><th>Name</th><th>Owner Email</th><th>Cloud Providers</th><th>Description</th><th>Updated</th></tr></thead>
+          <tbody id="appsTable"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 7. CONFIG & MICROSERVICES MESH -->
+    <section id="view-config" class="pane-pad hidden">
+      <div class="kpi-grid">
+        <div class="kpi-box"><div class="muted">Applications</div><div class="kpi-num" id="kpi-apps">0</div></div>
+        <div class="kpi-box"><div class="muted">Pipeline Executions</div><div class="kpi-num" id="kpi-execs">0</div></div>
+        <div class="kpi-box"><div class="muted">Active Server Groups</div><div class="kpi-num" id="kpi-sgs">0</div></div>
+        <div class="kpi-box"><div class="muted">Microservices Healthy</div><div class="kpi-num" id="kpi-svcs">0/10</div></div>
+      </div>
+      <div class="gdl-panel">
+        <div class="gdl-panel-header"><span>Gondolier Microservices Control Plane</span></div>
+        <table>
+          <thead><tr><th>Service</th><th>Endpoint</th><th>Status</th><th>Role</th></tr></thead>
+          <tbody id="servicesTable"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const SERVICE_ROLES = {
+  dogana: 'API Gateway & Auth Facade',
+  doge: 'DAG Pipeline & Task Orchestration Engine',
+  vaporetto: 'Multi-Cloud Provider Driver & Infrastructure Cache',
+  archivio: 'Persistent Application & Pipeline Metadata Store',
+  campanile: 'Event Bus, Cron Scheduler & Notification Router',
+  arsenale: 'CI Masters (Jenkins/GitHub) & Artifact Poller',
+  murano: 'Immutable Image & Helm/Kustomize Manifest Bakery',
+  consiglio: 'Role-Based Access Control (RBAC) Authorization',
+  vedetta: 'Automated Canary Analysis (Mann-Whitney Judge)',
+  ancora: 'Managed Delivery Declarative GitOps Reconciler'
+};
+
+let currentApp = '';
+let currentView = 'pipelines';
+let cachedApps = [];
+let cachedPipes = [];
+let cachedExecs = [];
+let cachedSGs = [];
+let cachedAccounts = [];
+let selectedSGKey = '';
+let selectedStageKey = ''; // execId:stageId
+
+/* Theme Switcher (Light <-> Dark Slate) */
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('gondolier-theme', theme);
+  const isDark = theme === 'dark';
+  document.getElementById('themeIcon').textContent = isDark ? '☀' : '🌙';
+  document.getElementById('themeLabel').textContent = isDark ? 'Light Theme' : 'Dark Theme';
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'light';
+  applyTheme(cur === 'light' ? 'dark' : 'light');
+}
+applyTheme(localStorage.getItem('gondolier-theme') || 'light');
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 3200);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch('/api' + path, {
+    headers: { 'Content-Type': 'application/json', 'X-GONDOLIER-USER': 'admin', ...(opts.headers || {}) },
+    ...opts
+  });
+  if (res.status === 204) return null;
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error((data && data.message) || text || res.statusText);
+  return data;
+}
+
+function statusPill(st) {
+  const s = (st || '').toUpperCase();
+  if (['SUCCEEDED', 'UP', 'PASS', 'RESOURCEVALID'].includes(s)) return `<span class="status-label st-ok">${s}</span>`;
+  if (['RUNNING', 'NOT_STARTED', 'RESOURCEACTUATIONLAUNCHED'].includes(s)) return `<span class="status-label st-run">${s}</span>`;
+  if (['PAUSED', 'MARGINAL', 'SKIPPED', 'RESOURCEDELTADETECTED'].includes(s)) return `<span class="status-label st-warn">${s}</span>`;
+  if (['TERMINAL', 'FAIL', 'DOWN', 'CANCELED', 'STOPPED'].includes(s)) return `<span class="status-label st-err">${s}</span>`;
+  return `<span class="status-label st-dis">${s || 'UNKNOWN'}</span>`;
+}
+
+function accountTag(acc) {
+  const cls = acc.includes('prod') ? 'prod' : (acc.includes('k8s') || acc.includes('stag') ? 'staging' : '');
+  return `<span class="account-tag ${cls}">${acc}</span>`;
+}
+
+function switchView(view) {
+  currentView = view;
+  document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+  document.getElementById('view-' + view).classList.remove('hidden');
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  refreshAll();
+}
+
+function onAppChange() {
+  currentApp = document.getElementById('appSelector').value;
+  selectedSGKey = '';
+  refreshAll();
+}
+
+function togglePipelineEditor() {
+  const p = document.getElementById('pipelineEditorPanel');
+  p.classList.toggle('hidden');
+  if (!p.classList.contains('hidden') && !document.getElementById('pipelineJson').value) {
+    loadTemplate('cd');
+  }
+}
+
+async function onGlobalSearch(q) {
+  const box = document.getElementById('searchResults');
+  if (!q.trim()) { box.classList.add('hidden'); return; }
+  const res = await api('/search?q=' + encodeURIComponent(q));
+  const hits = (res && res[0] && res[0].results) || [];
+  if (!hits.length) {
+    box.innerHTML = `<div class="search-item muted">No matches for "${q}"</div>`;
+  } else {
+    box.innerHTML = hits.map(h => `
+      <div class="search-item" onclick="jumpToHit('${h.application||''}')">
+        <strong>${h.name}</strong> <span class="muted">(${h.type} · ${h.account}/${h.region})</span>
+      </div>
+    `).join('');
+  }
+  box.classList.remove('hidden');
+}
+function jumpToHit(app) {
+  document.getElementById('searchResults').classList.add('hidden');
+  document.getElementById('globalSearchInput').value = '';
+  if (app) currentApp = app;
+  switchView('clusters');
+}
+
+async function refreshAll() {
+  try {
+    const [svcs, apps, execs, sgs, accounts, evs, notifs] = await Promise.all([
+      api('/system/services'), api('/applications'), api('/pipelines'),
+      api('/serverGroups'), api('/credentials'), api('/events'), api('/notifications')
+    ]);
+    cachedApps = apps || [];
+    cachedExecs = execs || [];
+    cachedSGs = sgs || [];
+    cachedAccounts = accounts || [];
+
+    if (!currentApp && cachedApps.length > 0) currentApp = cachedApps[0].name;
+
+    // App selector & metadata
+    const sel = document.getElementById('appSelector');
+    sel.innerHTML = cachedApps.map(a => `<option value="${a.name}" ${a.name===currentApp?'selected':''}>${a.name}</option>`).join('') || '<option value="">(no apps)</option>';
+    const activeAppObj = cachedApps.find(a => a.name === currentApp);
+    document.getElementById('appMetaText').textContent = activeAppObj ? `${activeAppObj.email || ''} · ${activeAppObj.description || ''}` : '';
+
+    // Counts & KPIs
+    const upSvcs = (svcs || []).filter(s => s.status === 'UP').length;
+    document.getElementById('meshSummary').textContent = `Control Plane: ${upSvcs}/${(svcs||[]).length} UP`;
+    document.getElementById('cnt-apps').textContent = cachedApps.length;
+    document.getElementById('cnt-svcs').textContent = `${upSvcs}/${(svcs||[]).length}`;
+    document.getElementById('cnt-events').textContent = (evs || []).length;
+
+    const appSGs = currentApp ? cachedSGs.filter(s => s.application === currentApp) : cachedSGs;
+    document.getElementById('cnt-clusters').textContent = appSGs.length;
+
+    document.getElementById('kpi-apps').textContent = cachedApps.length;
+    document.getElementById('kpi-execs').textContent = cachedExecs.length;
+    document.getElementById('kpi-sgs').textContent = cachedSGs.length;
+    document.getElementById('kpi-svcs').textContent = `${upSvcs}/${(svcs||[]).length}`;
+
+    // Services table
+    document.getElementById('servicesTable').innerHTML = (svcs || []).map(s => `
+      <tr>
+        <td><strong>${s.service}</strong></td>
+        <td><code>${s.url}</code></td>
+        <td>${statusPill(s.status)}</td>
+        <td class="muted">${SERVICE_ROLES[s.service] || ''}</td>
+      </tr>
+    `).join('');
+
+    // Apps table
+    document.getElementById('appsTable').innerHTML = cachedApps.map(a => `
+      <tr style="cursor:pointer;" onclick="currentApp='${a.name}'; switchView('pipelines');">
+        <td><strong style="color:var(--gdl-primary);">${a.name}</strong></td>
+        <td>${a.email || '-'}</td>
+        <td>${a.cloudProviders || '-'}</td>
+        <td>${a.description || '-'}</td>
+        <td class="muted">${a.updateTs ? new Date(a.updateTs).toLocaleTimeString() : '-'}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="5" class="muted">No applications configured.</td></tr>';
+
+    // Pipelines view
+    if (currentApp) {
+      cachedPipes = await api('/applications/' + encodeURIComponent(currentApp) + '/pipelineConfigs') || [];
+      document.getElementById('cnt-pipelines').textContent = cachedPipes.length;
+      renderPipelinesView();
+
+      const md = await api('/managed/application/' + encodeURIComponent(currentApp));
+      renderDeliveryView(md);
+    }
+
+    // Clusters view
+    document.getElementById('depAccount').innerHTML = cachedAccounts.map(a => `<option value="${a.name}">${a.name} (${a.cloudProvider})</option>`).join('');
+    document.getElementById('accountFilterList').innerHTML = cachedAccounts.map(a => `<div style="margin-bottom:4px;">${accountTag(a.name)} <span class="muted">${a.cloudProvider}</span></div>`).join('');
+    renderClustersView();
+
+    // Events
+    document.getElementById('eventsPre').textContent = JSON.stringify({
+      recentEvents: (evs || []).slice(-10),
+      dispatchedNotifications: (notifs || []).slice(-10)
+    }, null, 2);
+
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function renderPipelinesView() {
+  const appExecs = cachedExecs.filter(e => e.application === currentApp);
+  const html = cachedPipes.map(p => {
+    const pExecs = appExecs.filter(e => e.pipelineConfigId === p.id || e.name === p.name).slice(0, 5);
+    return `
+      <div class="execution-group">
+        <div class="execution-group-header">
+          <div>
+            <strong style="font-size:14px;">${p.name}</strong>
+            <span class="muted" style="margin-left:8px;">v${p.version || 1} · ${(p.stages||[]).length} stages</span>
+          </div>
+          <div class="row">
+            <button class="btn btn-xs" onclick="triggerPipeline('${p.application}','${p.name}')">▶ Start Manual Execution</button>
+          </div>
+        </div>
+        ${pExecs.length === 0 ? `<div class="execution-row muted">No executions yet. Click "Start Manual Execution" to run this pipeline.</div>` :
+          pExecs.map(e => renderExecutionRow(e)).join('')}
+      </div>
+    `;
+  }).join('');
+  document.getElementById('pipelinesContainer').innerHTML = html || '<div class="muted">No pipelines defined for this application.</div>';
+}
+
+function renderExecutionRow(e) {
+  const dur = e.startTime ? (((e.endTime || Date.now()) - e.startTime) / 1000).toFixed(1) + 's' : '-';
+  let activeStage = null;
+  const bars = (e.stages || []).map(st => {
+    const key = `${e.id}:${st.id}`;
+    const isSel = selectedStageKey === key;
+    if (isSel) activeStage = st;
+    const barClass = (st.type === 'manualJudgment' && st.status === 'RUNNING') ? 'MANUAL' : st.status;
+    return `
+      <div class="gdl-stage-bar ${barClass} ${isSel?'selected':''}" onclick="selectStage('${e.id}','${st.id}')">
+        <div style="font-weight:700; font-size:12px;">${st.name || st.type}</div>
+        <div class="muted" style="font-size:11px; margin-top:2px;">${st.type} · ${st.status}</div>
+      </div>
+    `;
+  }).join('');
+
+  // Auto-open manual judgment stage if waiting for user input
+  if (!activeStage) {
+    const waiting = (e.stages || []).find(st => st.type === 'manualJudgment' && st.status === 'RUNNING');
+    if (waiting) activeStage = waiting;
+  }
+
+  return `
+    <div class="execution-row">
+      <div class="row" style="justify-content:space-between;">
+        <div class="row">
+          ${statusPill(e.status)}
+          <strong>Execution #${e.id.slice(0, 8)}</strong>
+          <span class="muted">Triggered by ${e.trigger?.type || 'manual'} (${e.trigger?.user || 'admin'}) · Duration: ${dur}</span>
+        </div>
+        <div class="row">
+          ${e.status === 'RUNNING' ? `
+            <button class="btn btn-default btn-xs" onclick="pauseExec('${e.id}')">⏸ Pause</button>
+            <button class="btn btn-err btn-xs" onclick="cancelExec('${e.id}')">✕ Cancel</button>
+          ` : ''}
+          ${e.status === 'PAUSED' ? `<button class="btn btn-ok btn-xs" onclick="resumeExec('${e.id}')">▶ Resume</button>` : ''}
+        </div>
+      </div>
+      <div class="gdl-stages">${bars}</div>
+      ${activeStage ? renderStageDrawer(e, activeStage) : ''}
+    </div>
+  `;
+}
+
+function selectStage(execId, stageId) {
+  const key = `${execId}:${stageId}`;
+  selectedStageKey = (selectedStageKey === key) ? '' : key;
+  renderPipelinesView();
+}
+
+function renderStageDrawer(e, st) {
+  const isJudgment = st.type === 'manualJudgment' && st.status === 'RUNNING';
+  return `
+    <div class="stage-drawer">
+      <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+        <div><strong>Stage Details: ${st.name}</strong> <span class="muted">(${st.type})</span> ${statusPill(st.status)}</div>
+        <div class="row">
+          ${isJudgment ? `
+            <button class="btn btn-ok btn-xs" onclick="judge('${e.id}','${st.id}','continue')">✓ Continue (Approve)</button>
+            <button class="btn btn-err btn-xs" onclick="judge('${e.id}','${st.id}','stop')">✕ Stop Pipeline</button>
+          ` : ''}
+          ${st.status === 'TERMINAL' ? `<button class="btn btn-default btn-xs" onclick="restartStage('${e.id}','${st.id}')">↻ Restart Stage</button>` : ''}
+        </div>
+      </div>
+      ${st.error ? `<div style="color:var(--gdl-err); font-weight:600; margin-bottom:6px;">Error: ${st.error}</div>` : ''}
+      ${st.context?.instructions ? `<div style="margin-bottom:6px;"><strong>Instructions:</strong> ${st.context.instructions}</div>` : ''}
+      <div class="muted" style="font-size:11px; font-weight:700;">STAGE OUTPUTS &amp; CONTEXT</div>
+      <pre>${JSON.stringify({ context: st.context, outputs: st.outputs }, null, 2)}</pre>
+    </div>
+  `;
+}
+
+function renderClustersView() {
+  const q = (document.getElementById('clusterFilterText')?.value || '').toLowerCase();
+  const list = cachedSGs.filter(sg =>
+    (!currentApp || sg.application === currentApp) &&
+    (!q || sg.name.toLowerCase().includes(q) || (sg.image || '').toLowerCase().includes(q))
+  );
+
+  // Group by Account + Cluster
+  const groups = {};
+  for (const sg of list) {
+    const k = `${sg.account}::${sg.cluster}`;
+    (groups[k] = groups[k] || []).push(sg);
+  }
+
+  const rollupEl = document.getElementById('clustersRollup');
+  const keys = Object.keys(groups).sort();
+  if (!keys.length) {
+    rollupEl.innerHTML = `<div class="gdl-panel"><div class="gdl-panel-body muted">No Server Groups deployed for application "${currentApp}". Use the left rail to deploy one.</div></div>`;
+  } else {
+    rollupEl.innerHTML = keys.map(k => {
+      const sgs = groups[k].sort((a, b) => b.sequence - a.sequence);
+      const head = sgs[0];
+      return `
+        <div class="cluster-Pod">
+          <div class="cluster-pod-header">
+            <div class="row">${accountTag(head.account)} <span>Cluster: ${head.cluster}</span></div>
+            <button class="btn btn-default btn-xs" onclick="rollbackCluster('${head.application}','${head.account}','${head.region}','${head.cluster}')">↺ Rollback Cluster</button>
+          </div>
+          ${sgs.map(sg => {
+            const sk = `${sg.account}/${sg.region}/${sg.name}`;
+            if (!selectedSGKey) selectedSGKey = sk;
+            const chiclets = (sg.instances || []).map(i =>
+              `<span class="chiclet ${sg.disabled ? 'Disabled' : i.healthState}" title="${i.id} (${i.privateIp}) - ${i.healthState}"></span>`
+            ).join('');
+            return `
+              <div class="sg-row ${selectedSGKey===sk?'active':''}" onclick="selectSG('${sk}')">
+                <div>
+                  <div><strong>${sg.name}</strong> <span class="muted">(${sg.region})</span> ${sg.disabled ? statusPill('DISABLED') : statusPill('UP')}</div>
+                  <div class="muted" style="font-size:11.5px; margin-top:2px;">Image: <code>${sg.image || '-'}</code></div>
+                  <div class="chiclets">${chiclets || '<span class="muted" style="font-size:11px;">0 instances</span>'}</div>
+                </div>
+                <div style="text-align:right;">
+                  <div style="font-weight:700;">${sg.instanceCounts?.up || 0} / ${sg.capacity?.desired || 0}</div>
+                  <div class="muted" style="font-size:11px;">Healthy</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }).join('');
+  }
+  renderSGInspector();
+}
+
+function selectSG(sk) {
+  selectedSGKey = sk;
+  renderClustersView();
+}
+
+function renderSGInspector() {
+  const pane = document.getElementById('sgInspector');
+  const sg = cachedSGs.find(s => `${s.account}/${s.region}/${s.name}` === selectedSGKey);
+  if (!sg) {
+    pane.innerHTML = `<div class="muted" style="margin-top:30px; text-align:center;">Select a Server Group to view details and Server Group Actions.</div>`;
+    return;
+  }
+  pane.innerHTML = `
+    <div style="border-bottom:1px solid var(--gdl-border); padding-bottom:10px; margin-bottom:12px;">
+      <div class="row" style="justify-content:space-between;">
+        <strong style="font-size:14px;">${sg.name}</strong>
+        ${sg.disabled ? statusPill('DISABLED') : statusPill('UP')}
+      </div>
+      <div class="muted" style="margin-top:4px;">${accountTag(sg.account)} · ${sg.region} · ${sg.cloudProvider}</div>
+    </div>
+
+    <div style="font-weight:700; font-size:11px; color:var(--gdl-muted); margin-bottom:6px;">SERVER GROUP ACTIONS</div>
+    <div class="row" style="margin-bottom:14px;">
+      <button class="btn btn-default btn-xs" onclick="sgResize('${sg.account}','${sg.region}','${sg.name}',${(sg.capacity?.desired||1)+1})">Resize +1</button>
+      ${(sg.capacity?.desired||0) > 0 ? `<button class="btn btn-default btn-xs" onclick="sgResize('${sg.account}','${sg.region}','${sg.name}',${sg.capacity.desired-1})">Resize -1</button>` : ''}
+      <button class="btn btn-default btn-xs" onclick="sgOp('${sg.disabled?'enableServerGroup':'disableServerGroup'}','${sg.account}','${sg.region}','${sg.name}')">${sg.disabled?'Enable':'Disable'}</button>
+      <button class="btn btn-err btn-xs" onclick="sgOp('destroyServerGroup','${sg.account}','${sg.region}','${sg.name}')">Destroy</button>
+    </div>
+
+    <div style="font-weight:700; font-size:11px; color:var(--gdl-muted); margin-bottom:6px;">CAPACITY &amp; ARTIFACT</div>
+    <table style="margin-bottom:14px;">
+      <tr><td class="muted">Image</td><td><code>${sg.image || '-'}</code></td></tr>
+      <tr><td class="muted">Desired / Min / Max</td><td><strong>${sg.capacity?.desired}</strong> / ${sg.capacity?.min} / ${sg.capacity?.max}</td></tr>
+      <tr><td class="muted">Created</td><td>${new Date(sg.createdTime).toLocaleTimeString()}</td></tr>
+    </table>
+
+    <div style="font-weight:700; font-size:11px; color:var(--gdl-muted); margin-bottom:6px;">INSTANCES (${(sg.instances||[]).length})</div>
+    <table>
+      <thead><tr><th>Instance ID</th><th>Zone</th><th>IP</th><th>State</th></tr></thead>
+      <tbody>
+        ${(sg.instances || []).map(i => `
+          <tr>
+            <td><code>${i.id}</code></td>
+            <td>${i.zone || '-'}</td>
+            <td>${i.privateIp || '-'}</td>
+            <td>${statusPill(sg.disabled ? 'DISABLED' : i.healthState)}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderDeliveryView(md) {
+  const el = document.getElementById('deliveryView');
+  if (!md || !md.hasManagedConfig) {
+    el.innerHTML = `<div class="muted">No Managed Delivery (Ancora) manifest registered for "${currentApp}".</div>`;
+    return;
+  }
+  el.innerHTML = `
+    <table>
+      <thead><tr><th>Environment</th><th>Resource ID</th><th>Kind</th><th>Status</th><th>Latest Event</th></tr></thead>
+      <tbody>
+        ${(md.resources || []).map(r => {
+          const last = (r.events && r.events.length) ? r.events[r.events.length - 1].message : '-';
+          return `<tr>
+            <td><strong>${r.environment}</strong></td>
+            <td><code>${r.id}</code></td>
+            <td>${r.kind}</td>
+            <td>${statusPill(r.status)}</td>
+            <td class="muted">${last}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function loadTemplate(kind) {
+  const app = currentApp || 'gondolier-demo';
+  const templates = {
+    cd: {
+      name: 'Bake, Deploy & Canary',
+      application: app,
+      stages: [
+        { refId: '1', requisiteStageRefIds: [], type: 'bake', name: 'Bake Image', config: { package: app, baseOs: 'ubuntu-24.04', region: 'us-east-1' } },
+        { refId: '2', requisiteStageRefIds: ['1'], type: 'deploy', name: 'Deploy Staging (Red/Black)', config: { stack: 'staging', account: 'local-dev', region: 'us-east-1', strategy: 'redblack', desired: 2, image: "${ #stage('Bake Image')['outputs']['imageName'] }" } },
+        { refId: '3', requisiteStageRefIds: ['2'], type: 'vedettaCanary', name: 'Canary Analysis', config: { passThreshold: 75, marginalThreshold: 50 } }
+      ]
+    },
+    approval: {
+      name: 'Promote to Production',
+      application: app,
+      stages: [
+        { refId: '1', requisiteStageRefIds: [], type: 'manualJudgment', name: 'Approve Prod Release', config: { instructions: 'Verify staging metrics before continuing to production.' } },
+        { refId: '2', requisiteStageRefIds: ['1'], type: 'deploy', name: 'Deploy Prod', config: { stack: 'prod', account: 'local-dev', region: 'us-east-1', strategy: 'redblack', desired: 3, image: 'gondolier/' + app + ':v2.0.0' } }
+      ]
+    },
+    k8s: {
+      name: 'Bake & Deploy K8s Manifest',
+      application: app,
+      stages: [
+        { refId: '1', requisiteStageRefIds: [], type: 'bakeManifest', name: 'Bake Helm Manifest', config: { templateRenderer: 'HELM3', outputName: app, namespace: 'production', overrides: { replicas: 3, image: 'gondolier/' + app + ':v1.2.0' } } },
+        { refId: '2', requisiteStageRefIds: ['1'], type: 'deployManifest', name: 'Deploy to K8s', config: { account: 'k8s-local', namespace: 'production', name: app, replicas: 3, image: 'gondolier/' + app + ':v1.2.0' } }
+      ]
+    }
+  };
+  document.getElementById('pipelineJson').value = JSON.stringify(templates[kind], null, 2);
+}
+
+async function savePipeline() {
+  try {
+    const obj = JSON.parse(document.getElementById('pipelineJson').value);
+    await api('/pipelines', { method: 'POST', body: JSON.stringify(obj) });
+    toast('Pipeline saved: ' + obj.name);
+    togglePipelineEditor();
+    refreshAll();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+async function triggerPipeline(app, name) {
+  await api(`/pipelines/${encodeURIComponent(app)}/${encodeURIComponent(name)}`, {
+    method: 'POST', body: JSON.stringify({ type: 'manual' })
+  });
+  toast('Pipeline triggered: ' + name);
+  setTimeout(refreshAll, 350);
+}
+
+async function judge(execId, stageId, decision) {
+  await api(`/pipelines/${execId}/stages/${stageId}`, {
+    method: 'PATCH', body: JSON.stringify({ judgmentStatus: decision })
+  });
+  toast('Manual Judgment: ' + decision);
+  setTimeout(refreshAll, 350);
+}
+
+async function cancelExec(id) { await api(`/pipelines/${id}/cancel`, { method: 'PUT' }); refreshAll(); }
+async function pauseExec(id) { await api(`/pipelines/${id}/pause`, { method: 'PUT' }); refreshAll(); }
+async function resumeExec(id) { await api(`/pipelines/${id}/resume`, { method: 'PUT' }); refreshAll(); }
+async function restartStage(id, sid) { await api(`/pipelines/${id}/stages/${sid}/restart`, { method: 'PUT' }); setTimeout(refreshAll, 350); }
+
+async function createApp() {
+  const name = document.getElementById('newAppName').value.trim();
+  if (!name) return toast('Application name is required');
+  await api('/applications', {
+    method: 'POST',
+    body: JSON.stringify({
+      name,
+      email: document.getElementById('newAppEmail').value.trim() || 'team@gondolier.local',
+      description: document.getElementById('newAppDesc').value.trim()
+    })
+  });
+  currentApp = name.toLowerCase();
+  toast('Application created: ' + currentApp);
+  switchView('pipelines');
+}
+
+async function quickDeploy() {
+  await api('/ops', {
+    method: 'POST',
+    body: JSON.stringify([{ createServerGroup: {
+      application: currentApp || 'gondolier-demo',
+      stack: document.getElementById('depStack').value,
+      account: document.getElementById('depAccount').value,
+      image: document.getElementById('depImage').value,
+      desired: parseInt(document.getElementById('depDesired').value, 10) || 2,
+      strategy: document.getElementById('depStrategy').value
+    }}])
+  });
+  toast('Deployed new server group');
+  refreshAll();
+}
+
+async function sgOp(opName, account, region, name) {
+  await api('/ops', { method: 'POST', body: JSON.stringify([{ [opName]: { account, region, serverGroupName: name } }]) });
+  if (opName === 'destroyServerGroup') selectedSGKey = '';
+  toast(`${opName} executed on ${name}`);
+  refreshAll();
+}
+
+async function sgResize(account, region, name, desired) {
+  await api('/ops', { method: 'POST', body: JSON.stringify([{ resizeServerGroup: { account, region, serverGroupName: name, desired } }]) });
+  toast(`Resized ${name} -> ${desired} instances`);
+  refreshAll();
+}
+
+async function rollbackCluster(application, account, region, cluster) {
+  try {
+    await api('/ops', { method: 'POST', body: JSON.stringify([{ rollbackCluster: { application, account, region, cluster } }]) });
+    toast(`Rolled back cluster ${cluster}`);
+    refreshAll();
+  } catch (e) { toast('Rollback error: ' + e.message); }
+}
+
+async function runCanary(mode) {
+  const baseErr = [0.1,0.12,0.09,0.11,0.1,0.13,0.08,0.11,0.1,0.12];
+  const baseLat = [42,44,41,45,43,42,46,44,43,41];
+  const inlineMetrics = mode === 'healthy'
+    ? { http_5xx_rate: { control: baseErr, experiment: [0.1,0.11,0.1,0.12,0.09,0.11,0.1,0.12,0.11,0.1] }, http_latency_p99_ms: { control: baseLat, experiment: [43,45,42,44,43,45,44,42,43,44] } }
+    : mode === 'marginal'
+    ? { http_5xx_rate: { control: baseErr, experiment: [0.1,0.11,0.1,0.12,0.09,0.11,0.1,0.12,0.11,0.1] }, http_latency_p99_ms: { control: baseLat, experiment: [160,175,168,182,170,165,179,172,169,174] } }
+    : { http_5xx_rate: { control: baseErr, experiment: [4.2,5.1,4.8,6.0,5.5,4.9,5.3,6.1,5.7,5.2] }, http_latency_p99_ms: { control: baseLat, experiment: [180,195,210,185,205,190,220,200,195,215] } };
+
+  const res = await api('/v2/canaries/canary', {
+    method: 'POST',
+    body: JSON.stringify({ application: currentApp || 'gondolier-demo', thresholds: { pass: 75, marginal: 50 }, inlineMetrics })
+  });
+  const r = res.execution.result;
+  document.getElementById('canaryResult').innerHTML = `
+    <div class="row" style="margin-bottom:12px;">
+      <strong style="font-size:18px;">Canary Score: ${r.judgeResult.score.score} / 100</strong>
+      ${statusPill(r.classification)}
+      <span class="muted">${r.classificationReason}</span>
+    </div>
+    <table>
+      <thead><tr><th>Metric</th><th>Baseline Mean</th><th>Canary Mean</th><th>Effect Ratio</th><th>Mann-Whitney p-value</th><th>Classification</th></tr></thead>
+      <tbody>
+        ${r.judgeResult.results.map(m => `
+          <tr>
+            <td><strong>${m.name}</strong> ${m.critical ? '<span class="status-label st-err">CRITICAL</span>' : ''}</td>
+            <td>${m.controlMean}</td>
+            <td>${m.experimentMean}</td>
+            <td>${m.ratio}x</td>
+            <td>${m.pValue}</td>
+            <td>${statusPill(m.classification)}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+async function forceReconcile() {
+  const res = await api('/managed/reconcile', { method: 'POST' });
+  toast(`Ancora reconciled (${(res.actions || []).length} actuation(s))`);
+  refreshAll();
+}
+
+async function triggerBuild() {
+  const b = await api(`/masters/${encodeURIComponent(document.getElementById('ciMaster').value)}/jobs/${encodeURIComponent(document.getElementById('ciJob').value)}`, { method: 'POST', body: '{}' });
+  toast(`Arsenale Build #${b.number} finished: ${b.result}`);
+  setTimeout(refreshAll, 350);
+}
+
+async function fireWebhook() {
+  const res = await api(`/webhooks/webhook/${encodeURIComponent(document.getElementById('whSource').value)}`, {
+    method: 'POST', body: JSON.stringify({ branch: document.getElementById('whRef').value })
+  });
+  toast(`Campanile Webhook processed (${(res.triggered || []).length} pipeline(s) triggered)`);
+  setTimeout(refreshAll, 350);
+}
+
+refreshAll();
+setInterval(refreshAll, 4500);
+</script>
+</body>
+</html>

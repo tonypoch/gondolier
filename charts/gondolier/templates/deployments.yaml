@@ -1,0 +1,140 @@
+{{- $root := . -}}
+{{- $full := include "gondolier.fullname" . -}}
+{{- $sa := include "gondolier.serviceAccountName" . -}}
+{{- $img := include "gondolier.image" . -}}
+{{- if eq .Values.mode "monolith" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+    app.kubernetes.io/component: monolith
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "gondolier.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: monolith
+  template:
+    metadata:
+      labels:
+        {{- include "gondolier.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: monolith
+    spec:
+      serviceAccountName: {{ $sa }}
+      containers:
+        - name: gondolier
+          image: {{ $img | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve", "--host", "0.0.0.0", "--data-dir", "/var/lib/gondolier"]
+          envFrom:
+            - configMapRef:
+                name: {{ $full }}-env
+            {{- if .Values.globalConfig.authEnabled }}
+            - secretRef:
+                name: {{ $full }}-auth
+            {{- end }}
+          ports:
+            {{- range $svcName, $svc := .Values.services }}
+            {{- if $svc.enabled }}
+            - name: {{ $svcName }}
+              containerPort: {{ $svc.port }}
+            {{- end }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.services.dogana.port }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.services.dogana.port }}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gondolier
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $full }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- else }}
+{{- range $svcName, $svc := .Values.services }}
+{{- if $svc.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-{{ $svcName }}
+  labels:
+    {{- include "gondolier.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $svcName }}
+spec:
+  replicas: {{ $svc.replicas | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "gondolier.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $svcName }}
+  template:
+    metadata:
+      labels:
+        {{- include "gondolier.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $svcName }}
+    spec:
+      serviceAccountName: {{ $sa }}
+      containers:
+        - name: {{ $svcName }}
+          image: {{ $img | quote }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: ["service", {{ $svcName | quote }}]
+          env:
+            - name: GONDOLIER_DATA_DIR
+              value: "/var/lib/gondolier"
+          envFrom:
+            - configMapRef:
+                name: {{ $full }}-env
+            {{- if $root.Values.globalConfig.authEnabled }}
+            - secretRef:
+                name: {{ $full }}-auth
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          {{- if $svc.resources }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/gondolier
+      volumes:
+        - name: data
+          {{- if and $root.Values.persistence.enabled $svc.stateful }}
+          persistentVolumeClaim:
+            claimName: {{ $full }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

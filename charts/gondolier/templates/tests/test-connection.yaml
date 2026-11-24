@@ -1,0 +1,24 @@
+{{- $full := include "gondolier.fullname" . -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ $full }}-test-connection"
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+spec:
+  restartPolicy: Never
+  containers:
+    - name: verify-mesh
+      image: {{ include "gondolier.image" . | quote }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      command: ["/bin/bash", "-c"]
+      args:
+        - |
+          set -euo pipefail
+          curl -sf "http://{{ $full }}-piazza:{{ .Values.services.piazza.port }}/health"
+          gondolier cli health | jq -e '[.[] | select(.status != "UP")] | length == 0'
+      envFrom:
+        - configMapRef:
+            name: {{ $full }}-env

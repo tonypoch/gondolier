@@ -1,0 +1,164 @@
+# Gondolier Helm Chart default values
+
+# Deployment architecture:
+#   "distributed" -> deploys each of the 11 microservices as an independent Deployment + Service
+#   "monolith"    -> deploys a single all-in-one Deployment exposing all service ports
+mode: distributed
+
+image:
+  repository: gondolier
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Optional ClusterRole allowing Vaporetto's live kubectl/Kubernetes provider to manage workloads
+rbac:
+  create: true
+  clusterWide: false
+
+# Shared Gondolier platform settings injected via ConfigMap / Secret
+globalConfig:
+  consiglioEnabled: false
+  authEnabled: false
+  authToken: ""
+  ancoraIntervalMs: 5000
+
+persistence:
+  enabled: true
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  size: 5Gi
+
+# Post-install/upgrade Job to seed sample application, pipelines, canary & delivery config
+seedDemo:
+  enabled: false
+
+# Per-microservice configuration
+services:
+  archivio:
+    enabled: true
+    port: 7104
+    replicas: 1
+    stateful: true
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 500m, memory: 256Mi }
+  vaporetto:
+    enabled: true
+    port: 7103
+    replicas: 1
+    stateful: true
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 1000m, memory: 512Mi }
+  consiglio:
+    enabled: true
+    port: 7108
+    replicas: 1
+    stateful: false
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 300m, memory: 256Mi }
+  murano:
+    enabled: true
+    port: 7107
+    replicas: 1
+    stateful: false
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 500m, memory: 256Mi }
+  arsenale:
+    enabled: true
+    port: 7106
+    replicas: 1
+    stateful: false
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 300m, memory: 256Mi }
+  campanile:
+    enabled: true
+    port: 7105
+    replicas: 1
+    stateful: false
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 500m, memory: 256Mi }
+  vedetta:
+    enabled: true
+    port: 7109
+    replicas: 1
+    stateful: false
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 500m, memory: 256Mi }
+  doge:
+    enabled: true
+    port: 7102
+    replicas: 1
+    stateful: true
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 1000m, memory: 512Mi }
+  ancora:
+    enabled: true
+    port: 7110
+    replicas: 1
+    stateful: false
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 500m, memory: 256Mi }
+  dogana:
+    enabled: true
+    port: 7101
+    replicas: 1
+    stateful: false
+    serviceType: ClusterIP
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 1000m, memory: 512Mi }
+  piazza:
+    enabled: true
+    port: 7100
+    replicas: 1
+    stateful: false
+    serviceType: ClusterIP
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 300m, memory: 128Mi }
+
+# Ingress
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  uiHost: gondolier.local
+  apiHost: api.gondolier.local
+  tls: []
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+networkPolicy:
+  enabled: false
+
+podSecurityContext:
+  runAsNonRoot: false
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

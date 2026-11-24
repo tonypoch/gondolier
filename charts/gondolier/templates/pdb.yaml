@@ -1,0 +1,22 @@
+{{- if and .Values.podDisruptionBudget.enabled (ne .Values.mode "monolith") }}
+{{- $root := . -}}
+{{- $full := include "gondolier.fullname" . -}}
+{{- range $svcName := list "dogana" "doge" "vaporetto" "piazza" }}
+{{- $svc := index $root.Values.services $svcName }}
+{{- if $svc.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}-{{ $svcName }}
+  labels:
+    {{- include "gondolier.labels" $root | nindent 4 }}
+spec:
+  minAvailable: {{ $root.Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "gondolier.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $svcName }}
+{{- end }}
+{{- end }}
+{{- end }}

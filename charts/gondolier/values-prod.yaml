@@ -1,0 +1,43 @@
+# Production HA overlay
+mode: distributed
+globalConfig:
+  consiglioEnabled: true
+  authEnabled: true
+
+persistence:
+  enabled: true
+  accessMode: ReadWriteMany
+  size: 20Gi
+
+rbac:
+  create: true
+  clusterWide: true
+
+services:
+  dogana:
+    replicas: 2
+  doge:
+    replicas: 2
+  vaporetto:
+    replicas: 2
+  piazza:
+    replicas: 2
+
+ingress:
+  enabled: true
+  className: nginx
+  uiHost: cd.example.com
+  apiHost: dogana.cd.example.com
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true

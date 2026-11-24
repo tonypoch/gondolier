@@ -1,0 +1,50 @@
+# Docker Compose E2E Testing Overlay
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from e2e-tester
+services:
+  archivio:
+    ports: !reset []
+  vaporetto:
+    ports: !reset []
+  consiglio:
+    ports: !reset []
+  murano:
+    ports: !reset []
+  arsenale:
+    ports: !reset []
+  vedetta:
+    ports: !reset []
+  campanile:
+    ports: !reset []
+  doge:
+    ports: !reset []
+  ancora:
+    ports: !reset []
+  dogana:
+    ports: !reset []
+  piazza:
+    ports: !reset []
+
+  webhook-sink:
+    image: alpine:3.21
+    command: ["sh", "-c", "apk add --no-cache socat >/dev/null && socat -v TCP-LISTEN:9999,reuseaddr,fork SYSTEM:'printf \"HTTP/1.1 200 OK\\r\\nContent-Length: 15\\r\\nContent-Type: application/json\\r\\n\\r\\n{\\\"received\\\":ok}\"'"]
+    networks:
+      - gondolier-net
+
+  e2e-tester:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["/bin/bash", "/tests/smoke-test.sh"]
+    environment:
+      GONDOLIER_DOGANA_URL: http://dogana:7101
+      GONDOLIER_PIAZZA_URL: http://piazza:7100
+      WEBHOOK_SINK_URL: http://webhook-sink:9999/notify
+    volumes:
+      - ./deploy/docker-compose/smoke-test.sh:/tests/smoke-test.sh:ro
+    depends_on:
+      dogana: { condition: service_healthy }
+      piazza: { condition: service_healthy }
+      webhook-sink: { condition: service_started }
+    networks:
+      - gondolier-net

@@ -1,0 +1,30 @@
+{{- if and .Values.autoscaling.enabled (ne .Values.mode "monolith") }}
+{{- $root := . -}}
+{{- $full := include "gondolier.fullname" . -}}
+{{- range $svcName := list "dogana" "doge" "vaporetto" "piazza" }}
+{{- $svc := index $root.Values.services $svcName }}
+{{- if $svc.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $full }}-{{ $svcName }}
+  labels:
+    {{- include "gondolier.labels" $root | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $full }}-{{ $svcName }}
+  minReplicas: {{ $root.Values.autoscaling.minReplicas }}
+  maxReplicas: {{ $root.Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $root.Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}
+{{- end }}

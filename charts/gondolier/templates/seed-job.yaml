@@ -1,0 +1,30 @@
+{{- if .Values.seedDemo.enabled }}
+{{- $full := include "gondolier.fullname" . -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-seed-demo
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "gondolier.serviceAccountName" . }}
+      containers:
+        - name: seed
+          image: {{ include "gondolier.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -e
+              until gondolier cli health >/dev/null 2>&1; do sleep 2; done
+              gondolier cli seed
+          envFrom:
+            - configMapRef:
+                name: {{ $full }}-env
+{{- end }}

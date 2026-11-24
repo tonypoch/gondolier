@@ -1,0 +1,11 @@
+# Dev / Local KinD overlay
+mode: distributed
+persistence:
+  enabled: false
+seedDemo:
+  enabled: true
+services:
+  piazza:
+    serviceType: NodePort
+  dogana:
+    serviceType: NodePort

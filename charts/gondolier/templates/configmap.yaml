@@ -1,0 +1,38 @@
+{{- $full := include "gondolier.fullname" . -}}
+{{- $isMono := eq .Values.mode "monolith" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-env
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+data:
+  GONDOLIER_HOST: "0.0.0.0"
+  GONDOLIER_CONSIGLIO_ENABLED: {{ .Values.globalConfig.consiglioEnabled | quote }}
+  GONDOLIER_AUTH_ENABLED: {{ .Values.globalConfig.authEnabled | quote }}
+  GONDOLIER_ANCORA_INTERVAL_MS: {{ .Values.globalConfig.ancoraIntervalMs | quote }}
+  {{- if $isMono }}
+  GONDOLIER_ARCHIVIO_URL: "http://127.0.0.1:{{ .Values.services.archivio.port }}"
+  GONDOLIER_VAPORETTO_URL: "http://127.0.0.1:{{ .Values.services.vaporetto.port }}"
+  GONDOLIER_DOGE_URL: "http://127.0.0.1:{{ .Values.services.doge.port }}"
+  GONDOLIER_DOGANA_URL: "http://127.0.0.1:{{ .Values.services.dogana.port }}"
+  GONDOLIER_CAMPANILE_URL: "http://127.0.0.1:{{ .Values.services.campanile.port }}"
+  GONDOLIER_ARSENALE_URL: "http://127.0.0.1:{{ .Values.services.arsenale.port }}"
+  GONDOLIER_MURANO_URL: "http://127.0.0.1:{{ .Values.services.murano.port }}"
+  GONDOLIER_CONSIGLIO_URL: "http://127.0.0.1:{{ .Values.services.consiglio.port }}"
+  GONDOLIER_VEDETTA_URL: "http://127.0.0.1:{{ .Values.services.vedetta.port }}"
+  GONDOLIER_ANCORA_URL: "http://127.0.0.1:{{ .Values.services.ancora.port }}"
+  GONDOLIER_PIAZZA_URL: "http://127.0.0.1:{{ .Values.services.piazza.port }}"
+  {{- else }}
+  GONDOLIER_ARCHIVIO_URL: {{ printf "http://%s-archivio:%v" $full .Values.services.archivio.port | quote }}
+  GONDOLIER_VAPORETTO_URL: {{ printf "http://%s-vaporetto:%v" $full .Values.services.vaporetto.port | quote }}
+  GONDOLIER_DOGE_URL: {{ printf "http://%s-doge:%v" $full .Values.services.doge.port | quote }}
+  GONDOLIER_DOGANA_URL: {{ printf "http://%s-dogana:%v" $full .Values.services.dogana.port | quote }}
+  GONDOLIER_CAMPANILE_URL: {{ printf "http://%s-campanile:%v" $full .Values.services.campanile.port | quote }}
+  GONDOLIER_ARSENALE_URL: {{ printf "http://%s-arsenale:%v" $full .Values.services.arsenale.port | quote }}
+  GONDOLIER_MURANO_URL: {{ printf "http://%s-murano:%v" $full .Values.services.murano.port | quote }}
+  GONDOLIER_CONSIGLIO_URL: {{ printf "http://%s-consiglio:%v" $full .Values.services.consiglio.port | quote }}
+  GONDOLIER_VEDETTA_URL: {{ printf "http://%s-vedetta:%v" $full .Values.services.vedetta.port | quote }}
+  GONDOLIER_ANCORA_URL: {{ printf "http://%s-ancora:%v" $full .Values.services.ancora.port | quote }}
+  GONDOLIER_PIAZZA_URL: {{ printf "http://%s-piazza:%v" $full .Values.services.piazza.port | quote }}
+  {{- end }}

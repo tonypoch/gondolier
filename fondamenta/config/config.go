@@ -1,0 +1,146 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"strconv"
+)
+
+// DefaultPorts lists the default port of each Gondolier microservice.
+const (
+	PortArchivio  = 7104
+	PortDoge      = 7102
+	PortDogana    = 7101
+	PortMurano    = 7107
+	PortArsenale  = 7106
+	PortCampanile = 7105
+	PortVedetta   = 7109
+	PortVaporetto = 7103
+	PortConsiglio = 7108
+	PortAncora    = 7110
+	PortPiazza    = 7100
+)
+
+// Config holds service endpoints, ports, persistence, and feature flags for Gondolier.
+type Config struct {
+	Host             string `json:"host"`
+	DataDir          string `json:"dataDir"`
+	ConsiglioEnabled bool   `json:"consiglioEnabled"`
+	AuthEnabled      bool   `json:"authEnabled"`
+	AuthToken        string `json:"authToken,omitempty"`
+	AncoraIntervalMs int    `json:"ancoraIntervalMs"`
+
+	ArchivioURL  string `json:"archivioUrl"`
+	VaporettoURL string `json:"vaporettoUrl"`
+	DogeURL      string `json:"dogeUrl"`
+	DoganaURL    string `json:"doganaUrl"`
+	CampanileURL string `json:"campanileUrl"`
+	ArsenaleURL  string `json:"arsenaleUrl"`
+	MuranoURL    string `json:"muranoUrl"`
+	ConsiglioURL string `json:"consiglioUrl"`
+	VedettaURL   string `json:"vedettaUrl"`
+	AncoraURL    string `json:"ancoraUrl"`
+	PiazzaURL    string `json:"piazzaUrl"`
+
+	Ports ServicePorts `json:"ports"`
+}
+
+// ServicePorts stores bind ports for each microservice.
+type ServicePorts struct {
+	Archivio  int `json:"archivio"`
+	Vaporetto int `json:"vaporetto"`
+	Doge      int `json:"doge"`
+	Dogana    int `json:"dogana"`
+	Campanile int `json:"campanile"`
+	Arsenale  int `json:"arsenale"`
+	Murano    int `json:"murano"`
+	Consiglio int `json:"consiglio"`
+	Vedetta   int `json:"vedetta"`
+	Ancora    int `json:"ancora"`
+	Piazza    int `json:"piazza"`
+}
+
+// Default returns a Config populated with default ports and environment overrides.
+func Default() Config {
+	host := envStr("GONDOLIER_HOST", "127.0.0.1")
+	ports := ServicePorts{
+		Archivio:  envInt("GONDOLIER_ARCHIVIO_PORT", PortArchivio),
+		Vaporetto: envInt("GONDOLIER_VAPORETTO_PORT", PortVaporetto),
+		Doge:      envInt("GONDOLIER_DOGE_PORT", PortDoge),
+		Dogana:    envInt("GONDOLIER_DOGANA_PORT", PortDogana),
+		Campanile: envInt("GONDOLIER_CAMPANILE_PORT", PortCampanile),
+		Arsenale:  envInt("GONDOLIER_ARSENALE_PORT", PortArsenale),
+		Murano:    envInt("GONDOLIER_MURANO_PORT", PortMurano),
+		Consiglio: envInt("GONDOLIER_CONSIGLIO_PORT", PortConsiglio),
+		Vedetta:   envInt("GONDOLIER_VEDETTA_PORT", PortVedetta),
+		Ancora:    envInt("GONDOLIER_ANCORA_PORT", PortAncora),
+		Piazza:    envInt("GONDOLIER_PIAZZA_PORT", PortPiazza),
+	}
+
+	cfg := Config{
+		Host:             host,
+		DataDir:          envStr("GONDOLIER_DATA_DIR", "./data"),
+		ConsiglioEnabled: envBool("GONDOLIER_CONSIGLIO_ENABLED", false),
+		AuthEnabled:      envBool("GONDOLIER_AUTH_ENABLED", false),
+		AuthToken:        envStr("GONDOLIER_AUTH_TOKEN", ""),
+		AncoraIntervalMs: envInt("GONDOLIER_ANCORA_INTERVAL_MS", 5000),
+		Ports:            ports,
+	}
+	cfg.ApplyHost(host)
+
+	if path := os.Getenv("GONDOLIER_CONFIG"); path != "" {
+		if raw, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(raw, &cfg)
+		}
+	}
+	return cfg
+}
+
+// ApplyHost sets Host and refreshes default service URLs (respecting explicit GONDOLIER_*_URL env vars).
+func (c *Config) ApplyHost(host string) {
+	c.Host = host
+	c.ArchivioURL = envStr("GONDOLIER_ARCHIVIO_URL", baseURL(host, c.Ports.Archivio))
+	c.VaporettoURL = envStr("GONDOLIER_VAPORETTO_URL", baseURL(host, c.Ports.Vaporetto))
+	c.DogeURL = envStr("GONDOLIER_DOGE_URL", baseURL(host, c.Ports.Doge))
+	c.DoganaURL = envStr("GONDOLIER_DOGANA_URL", baseURL(host, c.Ports.Dogana))
+	c.CampanileURL = envStr("GONDOLIER_CAMPANILE_URL", baseURL(host, c.Ports.Campanile))
+	c.ArsenaleURL = envStr("GONDOLIER_ARSENALE_URL", baseURL(host, c.Ports.Arsenale))
+	c.MuranoURL = envStr("GONDOLIER_MURANO_URL", baseURL(host, c.Ports.Murano))
+	c.ConsiglioURL = envStr("GONDOLIER_CONSIGLIO_URL", baseURL(host, c.Ports.Consiglio))
+	c.VedettaURL = envStr("GONDOLIER_VEDETTA_URL", baseURL(host, c.Ports.Vedetta))
+	c.AncoraURL = envStr("GONDOLIER_ANCORA_URL", baseURL(host, c.Ports.Ancora))
+	c.PiazzaURL = envStr("GONDOLIER_PIAZZA_URL", baseURL(host, c.Ports.Piazza))
+}
+
+func baseURL(host string, port int) string {
+	if host == "" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	}
+	return "http://" + host + ":" + strconv.Itoa(port)
+}
+
+func envStr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	if v := os.Getenv(key); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err == nil {
+			return b
+		}
+	}
+	return def
+}

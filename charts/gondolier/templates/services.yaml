@@ -1,0 +1,25 @@
+{{- $root := . -}}
+{{- $full := include "gondolier.fullname" . -}}
+{{- $isMono := eq .Values.mode "monolith" -}}
+{{- range $svcName, $svc := .Values.services }}
+{{- if $svc.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-{{ $svcName }}
+  labels:
+    {{- include "gondolier.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $svcName }}
+spec:
+  type: {{ $svc.serviceType | default "ClusterIP" }}
+  ports:
+    - port: {{ $svc.port }}
+      targetPort: {{ if $isMono }}{{ $svcName }}{{ else }}http{{ end }}
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "gondolier.selectorLabels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ if $isMono }}monolith{{ else }}{{ $svcName }}{{ end }}
+{{- end }}
+{{- end }}

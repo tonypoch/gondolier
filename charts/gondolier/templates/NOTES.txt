@@ -1,0 +1,12 @@
+Helm deployed the Gondolier platform in {{ .Values.mode }} mode.
+
+1. Forward the Piazza UI port to your workstation:
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "gondolier.fullname" . }}-piazza 7100:{{ .Values.services.piazza.port }}
+   Open http://127.0.0.1:7100 in your browser.
+
+2. Forward the Dogana API port to your workstation:
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "gondolier.fullname" . }}-dogana 7101:{{ .Values.services.dogana.port }}
+   Run: gondolier cli health
+
+3. Verify the microservice mesh inside the cluster:
+   helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
