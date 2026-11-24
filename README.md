@@ -15,11 +15,11 @@ Gondolier contains eleven microservices and one shared library (`fondamenta`). T
 | `piazza` | `7100` | Provides the web user interface with light and dark themes. |
 | `dogana` | `7101` | Routes external API requests and checks user authentication. |
 | `doge` | `7102` | Executes pipeline stages in parallel and evaluates pipeline expressions. |
-| `vaporetto` | `7103` | Manages cloud accounts, server groups, and Kubernetes manifests. |
+| `vaporetto` | `7103` | Syncs live Kubernetes resources through the K8s API and manages server groups. |
 | `archivio` | `7104` | Stores applications, pipelines, projects, and revision history. |
 | `campanile` | `7105` | Processes events, runs cron schedules, and sends notifications. |
 | `arsenale` | `7106` | Connects build servers and tracks software artifacts. |
-| `murano` | `7107` | Builds machine images and renders Kubernetes manifests. |
+| `murano` | `7107` | Builds machine images and renders manifests with `helm` and `kustomize`. |
 | `consiglio` | `7108` | Evaluates role permissions for applications and cloud accounts. |
 | `vedetta` | `7109` | Runs canary analysis with the Mann-Whitney U statistical test. |
 | `ancora` | `7110` | Compares desired environment specs with active infrastructure and fixes drift. |

@@ -70,9 +70,10 @@ func New(dataDir string) (*Server, error) {
 				CloudProvider:   "kubernetes",
 				Environment:     "staging",
 				AccountType:     "staging",
-				Regions:         []string{"default", "staging", "production"},
-				Namespaces:      []string{"default", "staging", "production"},
+				Regions:         []string{"default", "staging", "production", "demo-apps"},
+				Namespaces:      []string{"default", "staging", "production", "demo-apps"},
 				ProviderVersion: "v2",
+				LiveKubernetes:  InClusterAvailable(),
 			},
 			{
 				Name:          "aws-prod",
@@ -130,6 +131,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /applications/{app}/securityGroups", s.handleAppSecurityGroups)
 	s.mux.HandleFunc("GET /serverGroups", s.handleAllServerGroups)
 	s.mux.HandleFunc("GET /search", s.handleSearch)
+	s.mux.HandleFunc("POST /kubernetes/sync", s.handleKubernetesSync)
+}
+
+func (s *Server) handleKubernetesSync(w http.ResponseWriter, r *http.Request) {
+	count := s.SyncAllKubernetes(r.Context())
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"syncedAccounts": count,
+	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

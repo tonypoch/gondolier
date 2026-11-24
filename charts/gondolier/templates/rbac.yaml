@@ -6,8 +6,28 @@ metadata:
   labels:
     {{- include "gondolier.labels" . | nindent 4 }}
 rules:
-  - apiGroups: ["", "apps", "batch", "networking.k8s.io"]
-    resources: ["deployments", "replicasets", "pods", "services", "configmaps", "ingresses", "jobs"]
+  - apiGroups: ["", "apps", "batch", "networking.k8s.io", "autoscaling", "policy"]
+    resources:
+      - namespaces
+      - pods
+      - services
+      - configmaps
+      - secrets
+      - serviceaccounts
+      - persistentvolumeclaims
+      - deployments
+      - deployments/scale
+      - replicasets
+      - replicasets/scale
+      - statefulsets
+      - statefulsets/scale
+      - daemonsets
+      - jobs
+      - cronjobs
+      - ingresses
+      - networkpolicies
+      - horizontalpodautoscalers
+      - poddisruptionbudgets
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

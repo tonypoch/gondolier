@@ -127,6 +127,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 	}
 
 	// Start background schedulers/reconcilers
+	go cd.StartSyncLoop(ctx, 3*time.Second)
 	go ec.StartScheduler(ctx)
 	go ke.StartReconciler(ctx)
 
@@ -182,6 +183,7 @@ func runSingleService(name string, cfg config.Config) error {
 		s, e := vaporetto.New(cfg.DataDir)
 		err = e
 		if e == nil {
+			go s.StartSyncLoop(ctx, 3*time.Second)
 			handler = s.Handler()
 		}
 	case "consiglio":

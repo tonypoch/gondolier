@@ -263,20 +263,25 @@ type TaskExecution struct {
 
 // Account represents a Cloud Provider account registered in Vaporetto.
 type Account struct {
-	Name            string            `json:"name"`
-	Type            string            `json:"type"` // kubernetes, local, docker, aws, gcp
-	CloudProvider   string            `json:"cloudProvider"`
-	Environment     string            `json:"environment,omitempty"`
-	AccountType     string            `json:"accountType,omitempty"`
-	PrimaryAccount  bool              `json:"primaryAccount,omitempty"`
-	Regions         []string          `json:"regions,omitempty"`
-	Namespaces      []string          `json:"namespaces,omitempty"`
-	Permissions     Permissions       `json:"permissions,omitempty"`
-	ProviderVersion string            `json:"providerVersion,omitempty"`
-	Kubeconfig      string            `json:"kubeconfig,omitempty"`
-	Context         string            `json:"context,omitempty"`
-	LiveKubectl     bool              `json:"liveKubectl,omitempty"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
+	Name               string            `json:"name"`
+	Type               string            `json:"type"` // kubernetes, local, docker, aws, gcp
+	CloudProvider      string            `json:"cloudProvider"`
+	Environment        string            `json:"environment,omitempty"`
+	AccountType        string            `json:"accountType,omitempty"`
+	PrimaryAccount     bool              `json:"primaryAccount,omitempty"`
+	Regions            []string          `json:"regions,omitempty"`
+	Namespaces         []string          `json:"namespaces,omitempty"`
+	Permissions        Permissions       `json:"permissions,omitempty"`
+	ProviderVersion    string            `json:"providerVersion,omitempty"`
+	Kubeconfig         string            `json:"kubeconfig,omitempty"`
+	Context            string            `json:"context,omitempty"`
+	LiveKubectl        bool              `json:"liveKubectl,omitempty"`
+	LiveKubernetes     bool              `json:"liveKubernetes,omitempty"`
+	APIServerURL       string            `json:"apiServerUrl,omitempty"`
+	BearerToken        string            `json:"bearerToken,omitempty"`
+	CAFile             string            `json:"caFile,omitempty"`
+	InsecureSkipVerify bool              `json:"insecureSkipVerify,omitempty"`
+	Metadata           map[string]string `json:"metadata,omitempty"`
 }
 
 // Cluster groups server groups belonging to an application.
@@ -419,13 +424,18 @@ type BakeStatus struct {
 
 // ManifestBakeRequest requests Murano to render Helm/Kustomize/Template manifests.
 type ManifestBakeRequest struct {
-	TemplateRenderer string         `json:"templateRenderer"` // HELM3, KUSTOMIZE, TEMPLATE
-	OutputName       string         `json:"outputName"`
-	Namespace        string         `json:"namespace,omitempty"`
-	Overrides        map[string]any `json:"overrides,omitempty"`
-	InputArtifacts   []Artifact     `json:"inputArtifacts,omitempty"`
-	RawTemplate      string         `json:"rawTemplate,omitempty"`
-	ChartPath        string         `json:"chartPath,omitempty"`
+	TemplateRenderer string            `json:"templateRenderer"` // HELM3, KUSTOMIZE, TEMPLATE
+	OutputName       string            `json:"outputName"`
+	Namespace        string            `json:"namespace,omitempty"`
+	Overrides        map[string]any    `json:"overrides,omitempty"`
+	InputArtifacts   []Artifact        `json:"inputArtifacts,omitempty"`
+	RawTemplate      string            `json:"rawTemplate,omitempty"`
+	ChartPath        string            `json:"chartPath,omitempty"`
+	ChartName        string            `json:"chartName,omitempty"`
+	ChartVersion     string            `json:"chartVersion,omitempty"`
+	RepoURL          string            `json:"repoUrl,omitempty"`
+	ValuesYAML       string            `json:"valuesYaml,omitempty"`
+	Files            map[string]string `json:"files,omitempty"`
 }
 
 // CanaryConfig configures Vedetta Automated Canary Analysis.

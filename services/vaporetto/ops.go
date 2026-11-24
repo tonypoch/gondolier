@@ -33,9 +33,9 @@ func (s *Server) executeOperation(ctx context.Context, cloudProvider, opType str
 	case "deployManifest":
 		return s.opDeployManifest(ctx, payload, task)
 	case "scaleManifest":
-		return s.opScaleManifest(payload, task)
+		return s.opScaleManifest(ctx, payload, task)
 	case "deleteManifest":
-		return s.opDeleteManifest(payload, task)
+		return s.opDeleteManifest(ctx, payload, task)
 	case "upsertLoadBalancer":
 		return s.opUpsertLoadBalancer(cloudProvider, payload, task)
 	case "upsertSecurityGroup":
@@ -275,7 +275,20 @@ func (s *Server) opDeployManifest(ctx context.Context, p map[string]any, task *m
 	app := strings.ToLower(strVal(p, "monikerApp", strVal(p, "application", "default")))
 	namespace := strVal(p, "namespaceOverride", strVal(p, "namespace", "default"))
 
-	// If account is configured for live kubectl, apply manifests directly with kubectl!
+	// Direct Kubernetes API Server-Side Apply when live Kubernetes access is enabled.
+	if acc, ok := s.accounts.Get(account); ok && isLiveK8sAccount(acc) {
+		deployedNames, err := s.applyLiveManifests(ctx, acc, app, namespace, p, task)
+		if err != nil {
+			return fmt.Errorf("kubernetes API apply failed: %w", err)
+		}
+		task.ResultObjects = append(task.ResultObjects, map[string]any{
+			"manifestNamesByNamespace": map[string][]string{namespace: deployedNames},
+			"deployedManifests":        deployedNames,
+		})
+		return nil
+	}
+
+	// Optional external kubectl fallback if explicitly requested without API URL.
 	if acc, ok := s.accounts.Get(account); ok && acc.LiveKubectl {
 		if rawYAML := extractRawYAML(p); rawYAML != "" {
 			args := []string{"apply", "-n", namespace, "-f", "-"}
@@ -373,11 +386,15 @@ func (s *Server) opDeployManifest(ctx context.Context, p map[string]any, task *m
 	return nil
 }
 
-func (s *Server) opScaleManifest(p map[string]any, task *model.VaporettoTask) error {
+func (s *Server) opScaleManifest(ctx context.Context, p map[string]any, task *model.VaporettoTask) error {
 	account := strVal(p, "account", "k8s-local")
 	ns := strVal(p, "location", strVal(p, "namespace", "default"))
 	name := strVal(p, "manifestName", strVal(p, "name", ""))
 	replicas := intVal(p, "replicas", 1)
+
+	if acc, ok := s.accounts.Get(account); ok && isLiveK8sAccount(acc) {
+		return s.scaleLiveManifest(ctx, acc, ns, name, replicas, task)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -396,10 +413,14 @@ func (s *Server) opScaleManifest(p map[string]any, task *model.VaporettoTask) er
 	return nil
 }
 
-func (s *Server) opDeleteManifest(p map[string]any, task *model.VaporettoTask) error {
+func (s *Server) opDeleteManifest(ctx context.Context, p map[string]any, task *model.VaporettoTask) error {
 	account := strVal(p, "account", "k8s-local")
 	ns := strVal(p, "location", strVal(p, "namespace", "default"))
 	name := strVal(p, "manifestName", strVal(p, "name", ""))
+
+	if acc, ok := s.accounts.Get(account); ok && isLiveK8sAccount(acc) {
+		return s.deleteLiveManifest(ctx, acc, ns, name, task)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

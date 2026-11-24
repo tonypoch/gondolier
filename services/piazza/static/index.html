@@ -1023,8 +1023,8 @@ function loadTemplate(kind) {
       name: 'Bake & Deploy K8s Manifest',
       application: app,
       stages: [
-        { refId: '1', requisiteStageRefIds: [], type: 'bakeManifest', name: 'Bake Helm Manifest', config: { templateRenderer: 'HELM3', outputName: app, namespace: 'production', overrides: { replicas: 3, image: 'gondolier/' + app + ':v1.2.0' } } },
-        { refId: '2', requisiteStageRefIds: ['1'], type: 'deployManifest', name: 'Deploy to K8s', config: { account: 'k8s-local', namespace: 'production', name: app, replicas: 3, image: 'gondolier/' + app + ':v1.2.0' } }
+        { refId: '1', requisiteStageRefIds: [], type: 'bakeManifest', name: 'Bake Helm Manifest', config: { templateRenderer: 'HELM3', outputName: app, namespace: 'staging', overrides: { replicas: 2, image: 'gondolier:1.0.0', port: 7107 } } },
+        { refId: '2', requisiteStageRefIds: ['1'], type: 'deployManifest', name: 'Deploy to K8s', config: { account: 'k8s-local', namespace: 'staging', manifestArtifact: "${ #stage('Bake Helm Manifest')['outputs']['artifact'] }" } }
       ]
     }
   };
@@ -1079,22 +1079,50 @@ async function createApp() {
 }
 
 async function quickDeploy() {
-  await api('/ops', {
-    method: 'POST',
-    body: JSON.stringify([{ createServerGroup: {
-      application: currentApp || 'gondolier-demo',
-      stack: document.getElementById('depStack').value,
-      account: document.getElementById('depAccount').value,
-      image: document.getElementById('depImage').value,
-      desired: parseInt(document.getElementById('depDesired').value, 10) || 2,
-      strategy: document.getElementById('depStrategy').value
-    }}])
-  });
+  const account = document.getElementById('depAccount').value;
+  const accObj = cachedAccounts.find(a => a.name === account);
+  const stack = document.getElementById('depStack').value || 'default';
+  const image = document.getElementById('depImage').value;
+  const desired = parseInt(document.getElementById('depDesired').value, 10) || 2;
+
+  if (accObj && accObj.cloudProvider === 'kubernetes') {
+    await api('/ops', {
+      method: 'POST',
+      body: JSON.stringify([{ deployManifest: {
+        application: currentApp || 'gondolier-demo',
+        account,
+        namespace: stack,
+        name: (currentApp || 'gondolier-demo') + '-' + stack,
+        image,
+        replicas: desired
+      }}])
+    });
+  } else {
+    await api('/ops', {
+      method: 'POST',
+      body: JSON.stringify([{ createServerGroup: {
+        application: currentApp || 'gondolier-demo',
+        stack,
+        account,
+        image,
+        desired,
+        strategy: document.getElementById('depStrategy').value
+      }}])
+    });
+  }
   toast('Deployed new server group');
   refreshAll();
 }
 
 async function sgOp(opName, account, region, name) {
+  const sg = cachedSGs.find(s => s.account === account && s.region === region && s.name === name);
+  if (sg && sg.cloudProvider === 'kubernetes' && opName === 'destroyServerGroup') {
+    await api('/ops', { method: 'POST', body: JSON.stringify([{ deleteManifest: { account, namespace: region, manifestName: name } }]) });
+    selectedSGKey = '';
+    toast(`Deleted Kubernetes manifest ${name}`);
+    refreshAll();
+    return;
+  }
   await api('/ops', { method: 'POST', body: JSON.stringify([{ [opName]: { account, region, serverGroupName: name } }]) });
   if (opName === 'destroyServerGroup') selectedSGKey = '';
   toast(`${opName} executed on ${name}`);
@@ -1102,6 +1130,13 @@ async function sgOp(opName, account, region, name) {
 }
 
 async function sgResize(account, region, name, desired) {
+  const sg = cachedSGs.find(s => s.account === account && s.region === region && s.name === name);
+  if (sg && sg.cloudProvider === 'kubernetes') {
+    await api('/ops', { method: 'POST', body: JSON.stringify([{ scaleManifest: { account, namespace: region, manifestName: name, replicas: desired } }]) });
+    toast(`Scaled Kubernetes deployment ${name} -> ${desired} replicas`);
+    refreshAll();
+    return;
+  }
   await api('/ops', { method: 'POST', body: JSON.stringify([{ resizeServerGroup: { account, region, serverGroupName: name, desired } }]) });
   toast(`Resized ${name} -> ${desired} instances`);
   refreshAll();

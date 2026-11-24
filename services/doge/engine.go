@@ -570,9 +570,19 @@ func (s *Server) runBakeManifestStage(ctx context.Context, cfg map[string]any) (
 		Namespace:        strVal(cfg, "namespace", "default"),
 		RawTemplate:      strVal(cfg, "rawTemplate", ""),
 		ChartPath:        strVal(cfg, "chartPath", ""),
+		ChartName:        strVal(cfg, "chartName", ""),
+		ChartVersion:     strVal(cfg, "chartVersion", ""),
+		RepoURL:          strVal(cfg, "repoUrl", ""),
+		ValuesYAML:       strVal(cfg, "valuesYaml", ""),
 	}
 	if ov, ok := cfg["overrides"].(map[string]any); ok {
 		req.Overrides = ov
+	}
+	if rawFiles, ok := cfg["files"].(map[string]any); ok {
+		req.Files = make(map[string]string, len(rawFiles))
+		for k, v := range rawFiles {
+			req.Files[k] = fmt.Sprintf("%v", v)
+		}
 	}
 	var art model.Artifact
 	if err := s.murano.DoJSON(ctx, http.MethodPost, "/api/v2/manifest/bake/"+renderer, req, &art); err != nil {

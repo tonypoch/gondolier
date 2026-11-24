@@ -137,6 +137,8 @@ func (s *Server) routes() {
 	// Bakery (Murano)
 	s.mux.HandleFunc("GET /bakeOptions", s.handleBakeOptions)
 	s.mux.HandleFunc("POST /bake/{region}", s.handleBake)
+	s.mux.HandleFunc("POST /bakeManifest/{type}", s.handleBakeManifest)
+	s.mux.HandleFunc("POST /kubernetes/sync", s.handleKubernetesSync)
 
 	// Canary Analysis (Vedetta)
 	s.mux.HandleFunc("GET /v2/canaryConfig", s.handleListCanaryConfigs)
@@ -520,6 +522,14 @@ func (s *Server) handleBakeOptions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBake(w http.ResponseWriter, r *http.Request) {
 	s.proxyJSON(w, r, s.murano, http.MethodPost, "/api/v1/"+r.PathValue("region")+"/bake")
+}
+
+func (s *Server) handleBakeManifest(w http.ResponseWriter, r *http.Request) {
+	s.proxyJSON(w, r, s.murano, http.MethodPost, "/api/v2/manifest/bake/"+r.PathValue("type"))
+}
+
+func (s *Server) handleKubernetesSync(w http.ResponseWriter, r *http.Request) {
+	s.proxyJSON(w, r, s.vaporetto, http.MethodPost, "/kubernetes/sync")
 }
 
 func (s *Server) handleListCanaryConfigs(w http.ResponseWriter, r *http.Request) {
