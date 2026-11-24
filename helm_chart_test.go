@@ -123,6 +123,7 @@ func TestHelmChartRendersCleanly(t *testing.T) {
 				"serviceAccount":      map[string]any{"create": true, "name": "", "annotations": map[string]any{}},
 				"rbac":                map[string]any{"create": true, "clusterWide": ha},
 				"globalConfig":        map[string]any{"consiglioEnabled": ha, "authEnabled": ha, "authToken": "tok", "ancoraIntervalMs": 5000},
+				"oidc":                map[string]any{"enabled": ha, "providerType": "oidc", "issuerUrl": "https://idp.local", "clientId": "gondolier", "redirectUrl": "", "scopes": "openid email groups", "groupsClaim": "groups", "adminGroup": "admin"},
 				"dockerRegistry":      map[string]any{"url": "http://registry:5000", "pullHost": "localhost:5111", "pollIntervalSec": 3},
 				"prometheus":          map[string]any{"enabled": ha, "image": "prom/prometheus:v2.55.1", "port": 9090, "scrapeInterval": "3s", "externalUrl": ""},
 				"persistence":         map[string]any{"enabled": true, "storageClass": "", "accessMode": "ReadWriteOnce", "size": "5Gi"},

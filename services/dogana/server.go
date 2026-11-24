@@ -12,6 +12,7 @@ import (
 	"gondolier/fondamenta/config"
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/sse"
 )
 
 // Server implements the Dogana API Gateway aggregating all Gondolier microservices.
@@ -27,6 +28,8 @@ type Server struct {
 	consiglio *client.Client
 	vedetta   *client.Client
 	ancora    *client.Client
+	events    *sse.Broker
+	oidc      *oidcProvider
 	mux       *http.ServeMux
 }
 
@@ -44,10 +47,19 @@ func New(cfg config.Config) *Server {
 		consiglio: client.New(cfg.ConsiglioURL),
 		vedetta:   client.New(cfg.VedettaURL),
 		ancora:    client.New(cfg.AncoraURL),
+		events:    sse.NewBroker(),
+		oidc:      newOIDCProvider(cfg),
 		mux:       http.NewServeMux(),
 	}
 	s.routes()
 	return s
+}
+
+// StartRelay connects Dogana's SSE broker to Doge's live execution event stream.
+func (s *Server) StartRelay(ctx context.Context) {
+	if s.cfg.DogeURL != "" {
+		go s.events.RelayUpstream(ctx, strings.TrimRight(s.cfg.DogeURL, "/")+"/stream")
+	}
 }
 
 // Handler returns the wrapped HTTP handler for Dogana.
@@ -55,14 +67,51 @@ func (s *Server) Handler() http.Handler {
 	return httpx.Wrap("dogana", s.authMiddleware(s.mux))
 }
 
+func isPublicDoganaPath(p string) bool {
+	switch p {
+	case "/health", "/version", "/metrics",
+		"/auth/oidc/config", "/auth/oidc/login", "/auth/oidc/callback", "/auth/logout":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.AuthEnabled && s.cfg.AuthToken != "" && r.URL.Path != "/health" && r.URL.Path != "/version" && r.URL.Path != "/metrics" {
-			authz := r.Header.Get("Authorization")
-			if authz != "Bearer "+s.cfg.AuthToken {
-				httpx.WriteError(w, http.StatusUnauthorized, "missing or invalid Bearer token")
-				return
+		authenticated := false
+
+		// 1. Check signed OIDC browser session cookie if present.
+		if ck, err := r.Cookie(cookieSession); err == nil && ck.Value != "" {
+			if sess, vErr := s.oidc.verifySession(ck.Value); vErr == nil && sess.User != "" {
+				r.Header.Set(httpx.HeaderUser, sess.User)
+				authenticated = true
 			}
+		}
+
+		// 2. Check Authorization: Bearer header (static token or OIDC JWT).
+		authz := r.Header.Get("Authorization")
+		if strings.HasPrefix(authz, "Bearer ") {
+			bearer := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+			if s.cfg.AuthToken != "" && bearer == s.cfg.AuthToken {
+				authenticated = true
+			} else if s.cfg.OIDCEnabled && strings.Count(bearer, ".") == 2 {
+				claims, err := s.oidc.verifyIDToken(r.Context(), bearer)
+				if err != nil {
+					httpx.WriteError(w, http.StatusUnauthorized, "invalid OIDC Bearer JWT: "+err.Error())
+					return
+				}
+				user, _, groups := extractIdentityAndGroups(claims, s.cfg.OIDCGroupsClaim)
+				isAdmin := s.cfg.OIDCAdminGroup != "" && strings.Contains(","+strings.Join(groups, ",")+",", ","+s.cfg.OIDCAdminGroup+",")
+				s.syncOIDCUserToConsiglio(r.Context(), user, groups, isAdmin)
+				r.Header.Set(httpx.HeaderUser, user)
+				authenticated = true
+			}
+		}
+
+		if s.cfg.AuthEnabled && !isPublicDoganaPath(r.URL.Path) && !authenticated {
+			httpx.WriteError(w, http.StatusUnauthorized, "authentication required")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -78,11 +127,16 @@ func (s *Server) checkConsiglioApp(r *http.Request, app string, verb model.Autho
 }
 
 func (s *Server) routes() {
-	// Health, Version & Auth
+	// Health, Version, SSE Stream & OIDC Auth
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /version", s.handleVersion)
 	s.mux.HandleFunc("GET /system/services", s.handleSystemServices)
 	s.mux.HandleFunc("GET /auth/user", s.handleAuthUser)
+	s.mux.HandleFunc("GET /auth/oidc/config", s.handleOIDCConfig)
+	s.mux.HandleFunc("GET /auth/oidc/login", s.handleOIDCLogin)
+	s.mux.HandleFunc("GET /auth/oidc/callback", s.handleOIDCCallback)
+	s.mux.HandleFunc("POST /auth/logout", s.handleLogout)
+	s.mux.Handle("GET /stream", s.events)
 
 	// Applications (Archivio + Vaporetto)
 	s.mux.HandleFunc("GET /applications", s.handleListApplications)
@@ -186,6 +240,12 @@ func (s *Server) proxyJSON(w http.ResponseWriter, r *http.Request, cli *client.C
 		}
 		httpx.WriteError(w, status, err.Error())
 		return
+	}
+	if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete {
+		s.events.Publish("resource.updated", map[string]any{
+			"method": method,
+			"path":   r.URL.Path,
+		})
 	}
 	if method == http.MethodDelete && out == nil {
 		w.WriteHeader(http.StatusNoContent)
@@ -378,6 +438,7 @@ func (s *Server) handleSavePipeline(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	s.events.Publish("pipeline.saved", map[string]any{"application": out.Application, "name": out.Name})
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 

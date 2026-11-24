@@ -31,6 +31,18 @@ globalConfig:
   authToken: ""
   ancoraIntervalMs: 5000
 
+# Optional OIDC / OAuth2 Single Sign-On settings for Dogana (Keycloak, Dex, Okta, GitHub)
+oidc:
+  enabled: false
+  providerType: oidc
+  issuerUrl: ""
+  clientId: ""
+  clientSecret: ""
+  redirectUrl: ""
+  scopes: "openid profile email groups"
+  groupsClaim: "groups"
+  adminGroup: "admin"
+
 # Optional Docker Registry v2 polled by Arsenale for automatic pipeline triggers
 dockerRegistry:
   url: ""

@@ -12,8 +12,8 @@ Gondolier contains eleven microservices and one shared library (`fondamenta`). T
 
 | Component | Default Port | Function |
 | --- | --- | --- |
-| `piazza` | `7100` | Provides the web user interface with light and dark themes. |
-| `dogana` | `7101` | Routes external API requests and checks user authentication. |
+| `piazza` | `7100` | Provides the visual pipeline builder, SSE live updates, and light/dark themes. |
+| `dogana` | `7101` | Routes API calls, streams SSE events, and verifies OIDC/OAuth2 tokens. |
 | `doge` | `7102` | Executes pipeline stages in parallel and evaluates pipeline expressions. |
 | `vaporetto` | `7103` | Syncs live Kubernetes resources through the K8s API and manages server groups. |
 | `archivio` | `7104` | Stores applications, pipelines, projects, and revision history. |

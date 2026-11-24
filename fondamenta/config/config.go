@@ -34,6 +34,21 @@ type Config struct {
 	DockerPollIntervalSec  int    `json:"dockerPollIntervalSec"`
 	PrometheusURL          string `json:"prometheusUrl,omitempty"`
 
+	// OIDC / OAuth2 configuration for Dogana
+	OIDCEnabled      bool   `json:"oidcEnabled"`
+	OIDCProviderType string `json:"oidcProviderType,omitempty"` // oidc (Keycloak/Dex/Google/Okta) or github
+	OIDCIssuerURL    string `json:"oidcIssuerUrl,omitempty"`
+	OIDCAuthURL      string `json:"oidcAuthUrl,omitempty"`
+	OIDCTokenURL     string `json:"oidcTokenUrl,omitempty"`
+	OIDCUserInfoURL  string `json:"oidcUserInfoUrl,omitempty"`
+	OIDCClientID     string `json:"oidcClientId,omitempty"`
+	OIDCClientSecret string `json:"oidcClientSecret,omitempty"`
+	OIDCRedirectURL  string `json:"oidcRedirectUrl,omitempty"`
+	OIDCScopes       string `json:"oidcScopes,omitempty"`
+	OIDCGroupsClaim  string `json:"oidcGroupsClaim,omitempty"`
+	OIDCAdminGroup   string `json:"oidcAdminGroup,omitempty"`
+	SessionSecret    string `json:"sessionSecret,omitempty"`
+
 	ArchivioURL  string `json:"archivioUrl"`
 	VaporettoURL string `json:"vaporettoUrl"`
 	DogeURL      string `json:"dogeUrl"`
@@ -92,6 +107,19 @@ func Default() Config {
 		DockerRegistryPullHost: envStr("GONDOLIER_DOCKER_REGISTRY_PULL_HOST", ""),
 		DockerPollIntervalSec:  envInt("GONDOLIER_DOCKER_POLL_INTERVAL_SEC", 5),
 		PrometheusURL:          envStr("GONDOLIER_PROMETHEUS_URL", ""),
+		OIDCEnabled:            envBool("GONDOLIER_OIDC_ENABLED", false),
+		OIDCProviderType:       envStr("GONDOLIER_OIDC_PROVIDER_TYPE", "oidc"),
+		OIDCIssuerURL:          envStr("GONDOLIER_OIDC_ISSUER_URL", ""),
+		OIDCAuthURL:            envStr("GONDOLIER_OIDC_AUTH_URL", ""),
+		OIDCTokenURL:           envStr("GONDOLIER_OIDC_TOKEN_URL", ""),
+		OIDCUserInfoURL:        envStr("GONDOLIER_OIDC_USERINFO_URL", ""),
+		OIDCClientID:           envStr("GONDOLIER_OIDC_CLIENT_ID", ""),
+		OIDCClientSecret:       envStr("GONDOLIER_OIDC_CLIENT_SECRET", ""),
+		OIDCRedirectURL:        envStr("GONDOLIER_OIDC_REDIRECT_URL", ""),
+		OIDCScopes:             envStr("GONDOLIER_OIDC_SCOPES", "openid profile email groups"),
+		OIDCGroupsClaim:        envStr("GONDOLIER_OIDC_GROUPS_CLAIM", "groups"),
+		OIDCAdminGroup:         envStr("GONDOLIER_OIDC_ADMIN_GROUP", "admin"),
+		SessionSecret:          envStr("GONDOLIER_SESSION_SECRET", "gondolier-default-session-secret"),
 		Ports:                  ports,
 	}
 	cfg.ApplyHost(host)

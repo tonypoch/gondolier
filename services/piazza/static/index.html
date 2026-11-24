@@ -362,9 +362,13 @@
     <button class="theme-toggle" id="themeBtn" onclick="toggleTheme()" title="Switch Light / Dark theme">
       <span id="themeIcon">🌙</span> <span id="themeLabel">Dark Theme</span>
     </button>
+    <button class="theme-toggle hidden" id="oidcLoginBtn" onclick="window.location.href='/api/auth/oidc/login'">
+      🔐 Sign in (SSO)
+    </button>
     <div class="user-pill">
-      <span class="account-tag">CONSIGLIO</span>
-      <strong style="color:#fff;">admin</strong>
+      <span class="account-tag" id="authBadge">CONSIGLIO</span>
+      <strong style="color:#fff;" id="authUsername">admin</strong>
+      <button class="btn btn-default btn-xs hidden" id="oidcLogoutBtn" onclick="oidcLogout()" style="margin-left:4px;">Logout</button>
     </div>
   </div>
 </header>
@@ -377,6 +381,7 @@
     <span class="muted" id="appMetaText" style="font-size:12px; font-weight:400;"></span>
   </div>
   <div class="row">
+    <span class="status-label st-dis" id="sseStatusBadge" title="Server-Sent Events real-time stream">SSE: CONNECTING</span>
     <span class="muted" id="meshSummary" style="font-size:12px;"></span>
     <button class="btn btn-default btn-xs" onclick="refreshAll()">↻ Refresh</button>
   </div>
@@ -410,20 +415,24 @@
 
   <main class="gdl-main">
 
-    <!-- 1. PIPELINES VIEW (Doge Execution Timeline + Stage Graph) -->
+    <!-- 1. PIPELINES VIEW (Visual Pipeline Builder + Execution Timeline) -->
     <section id="view-pipelines" class="pane-pad">
       <div class="row" style="justify-content:space-between; margin-bottom:12px;">
         <div class="row">
           <strong style="font-size:16px;">Continuous Delivery Pipelines</strong>
         </div>
         <div class="row">
-          <button class="btn btn-default" onclick="togglePipelineEditor()">Configure / New Pipeline JSON</button>
+          <button class="btn" onclick="openNewPipelineBuilder()">+ Create Pipeline (Visual Builder)</button>
         </div>
       </div>
 
       <div id="pipelineEditorPanel" class="gdl-panel hidden">
         <div class="gdl-panel-header">
-          <span>Pipeline JSON Editor (Archivio)</span>
+          <div class="row">
+            <span>Pipeline Studio (Archivio)</span>
+            <button class="btn btn-xs" id="tabBtnVisual" onclick="setEditorMode('visual')">Visual Stage Builder</button>
+            <button class="btn btn-default btn-xs" id="tabBtnJson" onclick="setEditorMode('json')">Edit as JSON</button>
+          </div>
           <div class="row">
             <button class="btn btn-default btn-xs" onclick="loadTemplate('cd')">Preset: Bake → Deploy → Canary</button>
             <button class="btn btn-default btn-xs" onclick="loadTemplate('approval')">Preset: Manual Judgment</button>
@@ -431,10 +440,71 @@
           </div>
         </div>
         <div class="gdl-panel-body">
-          <textarea id="pipelineJson"></textarea>
-          <div class="row" style="margin-top:8px;">
-            <button class="btn" onclick="savePipeline()">Save Pipeline</button>
-            <button class="btn btn-default" onclick="togglePipelineEditor()">Close</button>
+          <!-- VISUAL PIPELINE & STAGE BUILDER -->
+          <div id="visualStageEditor">
+            <div class="row" style="margin-bottom:12px;">
+              <div style="flex:1; min-width:200px;">
+                <label class="muted" style="font-size:11px; font-weight:700;">PIPELINE NAME</label>
+                <input id="pbName" placeholder="e.g. Deploy to Production" oninput="draftPipe.name=this.value">
+              </div>
+              <div style="flex:2; min-width:260px;">
+                <label class="muted" style="font-size:11px; font-weight:700;">DESCRIPTION</label>
+                <input id="pbDesc" placeholder="Pipeline description..." oninput="draftPipe.description=this.value">
+              </div>
+            </div>
+
+            <!-- Automated Triggers Section -->
+            <div style="border:1px solid var(--gdl-border); border-radius:3px; padding:10px; margin-bottom:12px; background:var(--gdl-surface-alt);">
+              <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+                <strong style="font-size:11px; text-transform:uppercase; color:var(--gdl-muted);">Automated Triggers</strong>
+                <div class="row">
+                  <select id="newTrigType" style="width:auto; padding:3px 6px; font-size:12px;">
+                    <option value="docker">Docker Registry Push</option>
+                    <option value="webhook">Git / Webhook</option>
+                    <option value="jenkins">CI Build (Arsenale)</option>
+                    <option value="cron">Cron Schedule</option>
+                  </select>
+                  <button class="btn btn-default btn-xs" onclick="addVisualTrigger()">+ Add Trigger</button>
+                </div>
+              </div>
+              <div id="pbTriggersList"></div>
+            </div>
+
+            <!-- Stage DAG Canvas -->
+            <div style="border:1px solid var(--gdl-border); border-radius:3px; padding:10px; margin-bottom:12px;">
+              <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+                <strong style="font-size:11px; text-transform:uppercase; color:var(--gdl-muted);">Pipeline Stages (DAG) — Click a stage to configure</strong>
+                <div class="row">
+                  <select id="newStageType" style="width:auto; padding:3px 6px; font-size:12px;">
+                    <option value="bake">Bake Image (Murano)</option>
+                    <option value="deploy">Deploy Server Group (Vaporetto)</option>
+                    <option value="bakeManifest">Bake K8s Manifest (Helm / Kustomize)</option>
+                    <option value="deployManifest">Deploy K8s Manifest</option>
+                    <option value="scaleManifest">Scale K8s Manifest</option>
+                    <option value="manualJudgment">Manual Judgment Approval</option>
+                    <option value="vedettaCanary">Vedetta Canary Analysis</option>
+                    <option value="checkPreconditions">Check Preconditions (pipeline expressions)</option>
+                    <option value="webhook">HTTP Webhook Call</option>
+                    <option value="wait">Wait Timer</option>
+                  </select>
+                  <button class="btn btn-xs" onclick="addVisualStage()">+ Add Stage</button>
+                </div>
+              </div>
+              <div id="pbStagesFlow" class="row" style="gap:6px; padding:6px 0;"></div>
+            </div>
+
+            <!-- Selected Stage Form Inspector -->
+            <div id="pbStageForm" style="border:1px solid var(--gdl-border-strong); border-radius:3px; padding:12px; background:var(--gdl-surface-alt);"></div>
+          </div>
+
+          <!-- RAW JSON EDITOR (synced two-way) -->
+          <div id="jsonStageEditor" class="hidden">
+            <textarea id="pipelineJson" style="min-height:240px;"></textarea>
+          </div>
+
+          <div class="row" style="margin-top:12px;">
+            <button class="btn" onclick="savePipeline()">✓ Save Pipeline</button>
+            <button class="btn btn-default" onclick="togglePipelineEditor()">Cancel</button>
           </div>
         </div>
       </div>
@@ -784,6 +854,7 @@ function renderPipelinesView() {
             <span class="muted" style="margin-left:8px;">v${p.version || 1} · ${(p.stages||[]).length} stages</span>
           </div>
           <div class="row">
+            <button class="btn btn-default btn-xs" onclick="editExistingPipeline('${p.id}')">✎ Configure</button>
             <button class="btn btn-xs" onclick="triggerPipeline('${p.application}','${p.name}')">▶ Start Manual Execution</button>
           </div>
         </div>
@@ -1000,12 +1071,293 @@ function renderDeliveryView(md) {
   `;
 }
 
+let editorMode = 'visual';
+let draftPipe = { name: '', application: '', description: '', triggers: [], stages: [] };
+let activeDraftStageIdx = 0;
+
+function openNewPipelineBuilder() {
+  const p = document.getElementById('pipelineEditorPanel');
+  p.classList.remove('hidden');
+  loadTemplate('cd');
+  setEditorMode('visual');
+}
+
+function editExistingPipeline(pipeId) {
+  const found = cachedPipes.find(p => p.id === pipeId);
+  if (!found) return;
+  draftPipe = JSON.parse(JSON.stringify(found));
+  draftPipe.triggers = draftPipe.triggers || [];
+  draftPipe.stages = draftPipe.stages || [];
+  activeDraftStageIdx = 0;
+  document.getElementById('pipelineJson').value = JSON.stringify(draftPipe, null, 2);
+  document.getElementById('pipelineEditorPanel').classList.remove('hidden');
+  setEditorMode('visual');
+}
+
+function setEditorMode(mode) {
+  if (mode === 'json' && editorMode === 'visual') {
+    draftPipe.application = currentApp || draftPipe.application || 'gondolier-demo';
+    document.getElementById('pipelineJson').value = JSON.stringify(draftPipe, null, 2);
+  } else if (mode === 'visual' && editorMode === 'json') {
+    try {
+      draftPipe = JSON.parse(document.getElementById('pipelineJson').value);
+      draftPipe.triggers = draftPipe.triggers || [];
+      draftPipe.stages = draftPipe.stages || [];
+      activeDraftStageIdx = 0;
+    } catch (e) {
+      toast('Invalid JSON: ' + e.message);
+      return;
+    }
+  }
+  editorMode = mode;
+  document.getElementById('visualStageEditor').classList.toggle('hidden', mode !== 'visual');
+  document.getElementById('jsonStageEditor').classList.toggle('hidden', mode !== 'json');
+  document.getElementById('tabBtnVisual').className = mode === 'visual' ? 'btn btn-xs' : 'btn btn-default btn-xs';
+  document.getElementById('tabBtnJson').className = mode === 'json' ? 'btn btn-xs' : 'btn btn-default btn-xs';
+  if (mode === 'visual') renderVisualBuilder();
+}
+
+function addVisualTrigger() {
+  const t = document.getElementById('newTrigType').value;
+  const defaults = {
+    docker: { type: 'docker', enabled: true, repository: (currentApp || 'app'), tag: 'v[0-9]+\\.[0-9]+\\.[0-9]+' },
+    webhook: { type: 'webhook', enabled: true, source: 'github', payloadConstraints: { branch: 'main' } },
+    jenkins: { type: 'jenkins', enabled: true, master: 'gondolier-ci', job: (currentApp || 'app') + '-build' },
+    cron: { type: 'cron', enabled: true, cronExpression: '0 */6 * * *' }
+  };
+  draftPipe.triggers = draftPipe.triggers || [];
+  draftPipe.triggers.push(defaults[t]);
+  renderVisualBuilder();
+}
+
+function removeVisualTrigger(i) {
+  draftPipe.triggers.splice(i, 1);
+  renderVisualBuilder();
+}
+
+function addVisualStage() {
+  const type = document.getElementById('newStageType').value;
+  draftPipe.stages = draftPipe.stages || [];
+  const nextRef = String(draftPipe.stages.length + 1);
+  const prevRef = draftPipe.stages.length > 0 ? [draftPipe.stages[draftPipe.stages.length - 1].refId] : [];
+  const app = currentApp || 'gondolier-demo';
+  const defaultConfigs = {
+    bake: { name: 'Bake Image', config: { package: app, baseOs: 'ubuntu-24.04', cloudProviderType: 'docker', region: 'us-east-1' } },
+    deploy: { name: 'Deploy Server Group', config: { account: 'local-dev', stack: 'staging', region: 'us-east-1', strategy: 'redblack', desired: 2, image: app + ':latest' } },
+    bakeManifest: { name: 'Bake K8s Manifest', config: { templateRenderer: 'HELM3', outputName: app, namespace: 'staging', overrides: { replicas: 2, image: 'gondolier:1.0.0', port: 7107 } } },
+    deployManifest: { name: 'Deploy K8s Manifest', config: { account: 'k8s-local', namespace: 'staging', name: app, replicas: 2, image: 'gondolier:1.0.0' } },
+    scaleManifest: { name: 'Scale K8s Manifest', config: { account: 'k8s-local', namespace: 'staging', manifestName: 'deployment ' + app, replicas: 4 } },
+    manualJudgment: { name: 'Manual Approval', config: { instructions: 'Approve rollout to next environment?' } },
+    vedettaCanary: { name: 'Canary Analysis', config: { passThreshold: 75, marginalThreshold: 50 } },
+    checkPreconditions: { name: 'Check Preconditions', config: { preconditions: [{ type: 'expression', context: { expression: "${ trigger.type != '' }" } }] } },
+    webhook: { name: 'Webhook Call', config: { method: 'POST', url: 'http://example.local/hook' } },
+    wait: { name: 'Wait Timer', config: { waitTime: 5 } }
+  };
+  const d = defaultConfigs[type] || { name: type, config: {} };
+  draftPipe.stages.push({
+    refId: nextRef,
+    requisiteStageRefIds: prevRef,
+    type,
+    name: d.name,
+    config: d.config
+  });
+  activeDraftStageIdx = draftPipe.stages.length - 1;
+  renderVisualBuilder();
+}
+
+function removeVisualStage(idx) {
+  const removedRef = draftPipe.stages[idx].refId;
+  draftPipe.stages.splice(idx, 1);
+  draftPipe.stages.forEach(s => {
+    s.requisiteStageRefIds = (s.requisiteStageRefIds || []).filter(r => r !== removedRef);
+  });
+  activeDraftStageIdx = Math.max(0, Math.min(activeDraftStageIdx, draftPipe.stages.length - 1));
+  renderVisualBuilder();
+}
+
+function toggleStageDep(stageIdx, depRef, checked) {
+  const st = draftPipe.stages[stageIdx];
+  const cur = new Set(st.requisiteStageRefIds || []);
+  if (checked) cur.add(depRef); else cur.delete(depRef);
+  st.requisiteStageRefIds = Array.from(cur);
+  renderVisualBuilder();
+}
+
+function renderVisualBuilder() {
+  document.getElementById('pbName').value = draftPipe.name || '';
+  document.getElementById('pbDesc').value = draftPipe.description || '';
+
+  // Render triggers
+  const trigs = draftPipe.triggers || [];
+  document.getElementById('pbTriggersList').innerHTML = trigs.length === 0
+    ? '<div class="muted" style="font-size:12px;">No automated triggers configured (manual execution always available).</div>'
+    : trigs.map((tr, i) => `
+      <div class="row" style="margin-bottom:6px; background:var(--gdl-surface); padding:6px 8px; border:1px solid var(--gdl-border); border-radius:3px;">
+        <span class="status-label st-run">${tr.type}</span>
+        ${tr.type === 'docker' ? `
+          <input value="${tr.repository||''}" placeholder="Repository" style="max-width:170px;" oninput="draftPipe.triggers[${i}].repository=this.value">
+          <input value="${tr.tag||''}" placeholder="Tag or Regex" style="max-width:170px;" oninput="draftPipe.triggers[${i}].tag=this.value">
+        ` : tr.type === 'webhook' ? `
+          <input value="${tr.source||''}" placeholder="Source (e.g. github)" style="max-width:150px;" oninput="draftPipe.triggers[${i}].source=this.value">
+          <input value="${tr.payloadConstraints?.branch||''}" placeholder="Branch filter" style="max-width:150px;" oninput="draftPipe.triggers[${i}].payloadConstraints={branch:this.value}">
+        ` : tr.type === 'cron' ? `
+          <input value="${tr.cronExpression||''}" placeholder="Cron (e.g. 0 */6 * * *)" style="max-width:200px;" oninput="draftPipe.triggers[${i}].cronExpression=this.value">
+        ` : `
+          <input value="${tr.master||''}" placeholder="CI Master" style="max-width:150px;" oninput="draftPipe.triggers[${i}].master=this.value">
+          <input value="${tr.job||''}" placeholder="Job Name" style="max-width:180px;" oninput="draftPipe.triggers[${i}].job=this.value">
+        `}
+        <button class="btn btn-err btn-xs" onclick="removeVisualTrigger(${i})">✕</button>
+      </div>
+    `).join('');
+
+  // Render visual DAG stage cards
+  const stages = draftPipe.stages || [];
+  document.getElementById('pbStagesFlow').innerHTML = stages.length === 0
+    ? '<div class="muted">No stages yet. Click "+ Add Stage" to build your pipeline.</div>'
+    : stages.map((st, idx) => `
+      <div onclick="activeDraftStageIdx=${idx}; renderVisualBuilder();" style="cursor:pointer; padding:8px 12px; border-radius:3px; border:2px solid ${idx===activeDraftStageIdx?'var(--gdl-accent)':'var(--gdl-border)'}; background:var(--gdl-surface);">
+        <div style="font-weight:700; font-size:12px;">[${st.refId}] ${st.name || st.type}</div>
+        <div class="muted" style="font-size:11px;">${st.type}${st.requisiteStageRefIds?.length ? ' · after: ' + st.requisiteStageRefIds.join(',') : ' · root'}</div>
+      </div>
+    `).join('<span class="muted" style="font-weight:700;">→</span>');
+
+  // Render selected stage form
+  const formEl = document.getElementById('pbStageForm');
+  if (!stages.length || !stages[activeDraftStageIdx]) {
+    formEl.innerHTML = '<div class="muted">Add or select a stage above to edit its parameters.</div>';
+    return;
+  }
+  const st = stages[activeDraftStageIdx];
+  st.config = st.config || {};
+  const c = st.config;
+
+  const otherStages = stages.filter((_, i) => i !== activeDraftStageIdx);
+  const depsHtml = otherStages.length === 0
+    ? '<span class="muted">None (runs first)</span>'
+    : otherStages.map(o => {
+        const chk = (st.requisiteStageRefIds || []).includes(o.refId) ? 'checked' : '';
+        return `<label style="display:inline-flex; align-items:center; gap:4px; margin-right:10px; cursor:pointer;">
+          <input type="checkbox" style="width:auto;" ${chk} onchange="toggleStageDep(${activeDraftStageIdx}, '${o.refId}', this.checked)">
+          <span>[${o.refId}] ${o.name}</span>
+        </label>`;
+      }).join('');
+
+  let typeFields = '';
+  if (st.type === 'bake') {
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">Package</label><input value="${c.package||''}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.package=this.value"></div>
+        <div style="flex:1;"><label class="muted">Base OS</label><input value="${c.baseOs||'ubuntu-24.04'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.baseOs=this.value"></div>
+        <div style="flex:1;"><label class="muted">Region</label><input value="${c.region||'us-east-1'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.region=this.value"></div>
+      </div>`;
+  } else if (st.type === 'deploy') {
+    const accOpts = cachedAccounts.map(a => `<option value="${a.name}" ${c.account===a.name?'selected':''}>${a.name}</option>`).join('');
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">Account</label><select onchange="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value">${accOpts}</select></div>
+        <div style="flex:1;"><label class="muted">Stack</label><input value="${c.stack||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.stack=this.value"></div>
+        <div style="flex:1;"><label class="muted">Strategy</label>
+          <select onchange="draftPipe.stages[${activeDraftStageIdx}].config.strategy=this.value">
+            <option value="redblack" ${c.strategy==='redblack'?'selected':''}>Red/Black</option>
+            <option value="highlander" ${c.strategy==='highlander'?'selected':''}>Highlander</option>
+            <option value="none" ${c.strategy==='none'?'selected':''}>None</option>
+          </select>
+        </div>
+        <div style="width:90px;"><label class="muted">Desired</label><input type="number" value="${c.desired||2}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.desired=parseInt(this.value,10)||1"></div>
+      </div>
+      <div style="margin-top:8px;">
+        <div class="row" style="justify-content:space-between;">
+          <label class="muted">Image / Artifact (supports pipeline expressions)</label>
+          <div class="row">
+            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.image=&quot;\${ #stage('Bake Image')['outputs']['imageName'] }&quot;; renderVisualBuilder();">Use Baked Image pipeline expressions</button>
+            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.image=&quot;\${ trigger.reference }&quot;; renderVisualBuilder();">Use Docker Trigger pipeline expressions</button>
+          </div>
+        </div>
+        <input value="${(c.image||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.image=this.value">
+      </div>`;
+  } else if (st.type === 'bakeManifest') {
+    c.overrides = c.overrides || {};
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">Renderer</label>
+          <select onchange="draftPipe.stages[${activeDraftStageIdx}].config.templateRenderer=this.value">
+            <option value="HELM3" ${c.templateRenderer==='HELM3'?'selected':''}>HELM3</option>
+            <option value="KUSTOMIZE" ${c.templateRenderer==='KUSTOMIZE'?'selected':''}>KUSTOMIZE</option>
+          </select>
+        </div>
+        <div style="flex:1;"><label class="muted">Output Name</label><input value="${c.outputName||'app'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.outputName=this.value"></div>
+        <div style="flex:1;"><label class="muted">Namespace</label><input value="${c.namespace||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
+        <div style="width:90px;"><label class="muted">Replicas</label><input type="number" value="${c.overrides.replicas||2}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.overrides.replicas=parseInt(this.value,10)||1"></div>
+        <div style="flex:1;"><label class="muted">Image Override</label><input value="${c.overrides.image||'gondolier:1.0.0'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.overrides.image=this.value"></div>
+      </div>`;
+  } else if (st.type === 'deployManifest') {
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">K8s Account</label><input value="${c.account||'k8s-local'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
+        <div style="flex:1;"><label class="muted">Namespace</label><input value="${c.namespace||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
+        <div style="flex:2;">
+          <div class="row" style="justify-content:space-between;">
+            <label class="muted">Manifest Artifact pipeline expressions (or leave empty for direct image)</label>
+            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.manifestArtifact=&quot;\${ #stage('Bake Helm Manifest')['outputs']['artifact'] }&quot;; renderVisualBuilder();">Bind Bake Stage</button>
+          </div>
+          <input value="${(c.manifestArtifact||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.manifestArtifact=this.value">
+        </div>
+      </div>`;
+  } else if (st.type === 'scaleManifest') {
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">K8s Account</label><input value="${c.account||'k8s-local'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
+        <div style="flex:1;"><label class="muted">Namespace</label><input value="${c.namespace||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
+        <div style="flex:1;"><label class="muted">Manifest Name</label><input value="${c.manifestName||'deployment app'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.manifestName=this.value"></div>
+        <div style="width:90px;"><label class="muted">Replicas</label><input type="number" value="${c.replicas||3}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.replicas=parseInt(this.value,10)||1"></div>
+      </div>`;
+  } else if (st.type === 'manualJudgment') {
+    typeFields = `<div><label class="muted">Approval Instructions</label><input value="${(c.instructions||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.instructions=this.value"></div>`;
+  } else if (st.type === 'vedettaCanary') {
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">Canary Config ID (optional)</label><input value="${c.canaryConfigId||''}" placeholder="Leave blank for default ACA" oninput="draftPipe.stages[${activeDraftStageIdx}].config.canaryConfigId=this.value"></div>
+        <div style="width:120px;"><label class="muted">Pass Score</label><input type="number" value="${c.passThreshold||75}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.passThreshold=parseFloat(this.value)||75"></div>
+        <div style="width:120px;"><label class="muted">Marginal Score</label><input type="number" value="${c.marginalThreshold||50}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.marginalThreshold=parseFloat(this.value)||50"></div>
+      </div>`;
+  } else if (st.type === 'webhook') {
+    typeFields = `
+      <div class="row">
+        <div style="width:110px;"><label class="muted">Method</label><input value="${c.method||'POST'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.method=this.value"></div>
+        <div style="flex:1;"><label class="muted">Target URL</label><input value="${c.url||''}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.url=this.value"></div>
+      </div>`;
+  } else if (st.type === 'wait') {
+    typeFields = `<div style="max-width:160px;"><label class="muted">Wait Seconds</label><input type="number" value="${c.waitTime||5}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.waitTime=parseFloat(this.value)||1"></div>`;
+  } else {
+    typeFields = `<div class="muted">Switch to "Edit as JSON" for advanced stage fields.</div>`;
+  }
+
+  formEl.innerHTML = `
+    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+      <strong>Stage [${st.refId}] Configuration (${st.type})</strong>
+      <button class="btn btn-err btn-xs" onclick="removeVisualStage(${activeDraftStageIdx})">🗑 Delete Stage</button>
+    </div>
+    <div class="row" style="margin-bottom:10px;">
+      <div style="flex:2;"><label class="muted">Stage Name</label><input value="${(st.name||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].name=this.value; renderVisualBuilder();"></div>
+      <div style="width:100px;"><label class="muted">Ref ID</label><input value="${st.refId}" oninput="draftPipe.stages[${activeDraftStageIdx}].refId=this.value; renderVisualBuilder();"></div>
+      <div style="flex:2;"><label class="muted">Conditional pipeline expressions (optional)</label><input value="${(st.stageEnabled?.expression||'').replace(/"/g,'&quot;')}" placeholder="e.g. \${ parameters.env == 'prod' }" oninput="draftPipe.stages[${activeDraftStageIdx}].stageEnabled = this.value ? {type:'expression',expression:this.value} : undefined"></div>
+    </div>
+    <div style="margin-bottom:10px;">
+      <div class="muted" style="margin-bottom:4px;">Depends On Stages (requisiteStageRefIds):</div>
+      <div>${depsHtml}</div>
+    </div>
+    ${typeFields}
+  `;
+}
+
 function loadTemplate(kind) {
   const app = currentApp || 'gondolier-demo';
   const templates = {
     cd: {
       name: 'Bake, Deploy & Canary',
       application: app,
+      description: 'Bake immutable image, deploy Red/Black to staging, and run Vedetta canary analysis.',
+      triggers: [],
       stages: [
         { refId: '1', requisiteStageRefIds: [], type: 'bake', name: 'Bake Image', config: { package: app, baseOs: 'ubuntu-24.04', region: 'us-east-1' } },
         { refId: '2', requisiteStageRefIds: ['1'], type: 'deploy', name: 'Deploy Staging (Red/Black)', config: { stack: 'staging', account: 'local-dev', region: 'us-east-1', strategy: 'redblack', desired: 2, image: "${ #stage('Bake Image')['outputs']['imageName'] }" } },
@@ -1015,6 +1367,8 @@ function loadTemplate(kind) {
     approval: {
       name: 'Promote to Production',
       application: app,
+      description: 'Wait for manual approval before rolling out to production.',
+      triggers: [],
       stages: [
         { refId: '1', requisiteStageRefIds: [], type: 'manualJudgment', name: 'Approve Prod Release', config: { instructions: 'Verify staging metrics before continuing to production.' } },
         { refId: '2', requisiteStageRefIds: ['1'], type: 'deploy', name: 'Deploy Prod', config: { stack: 'prod', account: 'local-dev', region: 'us-east-1', strategy: 'redblack', desired: 3, image: 'gondolier/' + app + ':v2.0.0' } }
@@ -1023,21 +1377,33 @@ function loadTemplate(kind) {
     k8s: {
       name: 'Bake & Deploy K8s Manifest',
       application: app,
+      description: 'Render Helm v3 manifest in Murano and apply directly to Kubernetes.',
+      triggers: [],
       stages: [
         { refId: '1', requisiteStageRefIds: [], type: 'bakeManifest', name: 'Bake Helm Manifest', config: { templateRenderer: 'HELM3', outputName: app, namespace: 'staging', overrides: { replicas: 2, image: 'gondolier:1.0.0', port: 7107 } } },
         { refId: '2', requisiteStageRefIds: ['1'], type: 'deployManifest', name: 'Deploy to K8s', config: { account: 'k8s-local', namespace: 'staging', manifestArtifact: "${ #stage('Bake Helm Manifest')['outputs']['artifact'] }" } }
       ]
     }
   };
-  document.getElementById('pipelineJson').value = JSON.stringify(templates[kind], null, 2);
+  draftPipe = JSON.parse(JSON.stringify(templates[kind]));
+  activeDraftStageIdx = 0;
+  document.getElementById('pipelineJson').value = JSON.stringify(draftPipe, null, 2);
+  if (editorMode === 'visual') renderVisualBuilder();
 }
 
 async function savePipeline() {
   try {
-    const obj = JSON.parse(document.getElementById('pipelineJson').value);
+    let obj;
+    if (editorMode === 'visual') {
+      draftPipe.application = currentApp || draftPipe.application || 'gondolier-demo';
+      obj = draftPipe;
+    } else {
+      obj = JSON.parse(document.getElementById('pipelineJson').value);
+    }
+    if (!obj.name || !obj.name.trim()) return toast('Pipeline name is required');
     await api('/pipelines', { method: 'POST', body: JSON.stringify(obj) });
     toast('Pipeline saved: ' + obj.name);
-    togglePipelineEditor();
+    document.getElementById('pipelineEditorPanel').classList.add('hidden');
     refreshAll();
   } catch (e) { toast('Error: ' + e.message); }
 }
@@ -1241,8 +1607,57 @@ async function fireWebhook() {
   setTimeout(refreshAll, 350);
 }
 
+/* Live OIDC User & Real-Time SSE EventSource */
+async function initAuthAndSSE() {
+  try {
+    const [oidcCfg, userInfo] = await Promise.all([api('/auth/oidc/config'), api('/auth/user')]);
+    if (userInfo && userInfo.username) {
+      document.getElementById('authUsername').textContent = userInfo.username;
+    }
+    if (oidcCfg && oidcCfg.enabled) {
+      document.getElementById('authBadge').textContent = 'OIDC';
+      if (!userInfo || userInfo.username === 'anonymous') {
+        document.getElementById('oidcLoginBtn').classList.remove('hidden');
+      } else {
+        document.getElementById('oidcLogoutBtn').classList.remove('hidden');
+      }
+    }
+  } catch {}
+
+  let sseDebounce = null;
+  const triggerFastRefresh = () => {
+    clearTimeout(sseDebounce);
+    sseDebounce = setTimeout(refreshAll, 80);
+  };
+
+  const connectSSE = () => {
+    const badge = document.getElementById('sseStatusBadge');
+    const es = new EventSource('/api/stream');
+    es.addEventListener('connected', () => {
+      badge.className = 'status-label st-ok';
+      badge.textContent = '● LIVE SSE';
+    });
+    es.addEventListener('execution.updated', triggerFastRefresh);
+    es.addEventListener('pipeline.saved', triggerFastRefresh);
+    es.addEventListener('resource.updated', triggerFastRefresh);
+    es.onerror = () => {
+      badge.className = 'status-label st-warn';
+      badge.textContent = 'SSE: RECONNECTING';
+      es.close();
+      setTimeout(connectSSE, 3000);
+    };
+  };
+  connectSSE();
+}
+
+async function oidcLogout() {
+  await api('/auth/logout', { method: 'POST' });
+  window.location.reload();
+}
+
 refreshAll();
-setInterval(refreshAll, 4500);
+initAuthAndSSE();
+setInterval(refreshAll, 15000);
 </script>
 </body>
 </html>

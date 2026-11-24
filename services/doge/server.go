@@ -13,6 +13,7 @@ import (
 	"gondolier/fondamenta/client"
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/sse"
 	"gondolier/fondamenta/storage"
 )
 
@@ -38,6 +39,7 @@ type Server struct {
 	vedetta   *client.Client
 
 	executions *storage.Store[model.Execution]
+	events     *sse.Broker
 	ctrlMu     sync.Mutex
 	controls   map[string]*execControl
 	mux        *http.ServeMux
@@ -63,6 +65,7 @@ func New(cfg Config) (*Server, error) {
 		murano:     client.New(cfg.MuranoURL),
 		vedetta:    client.New(cfg.VedettaURL),
 		executions: execs,
+		events:     sse.NewBroker(),
 		controls:   make(map[string]*execControl),
 		mux:        http.NewServeMux(),
 	}
@@ -90,6 +93,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PATCH /pipelines/{id}/stages/{stageId}", s.handlePatchStage)
 	s.mux.HandleFunc("PUT /pipelines/{id}/stages/{stageId}/restart", s.handleRestartStage)
 	s.mux.HandleFunc("GET /tasks/{id}", s.handleGetExecution)
+	s.mux.Handle("GET /stream", s.events)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +107,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) saveExec(e model.Execution) {
 	_ = s.executions.PutNoHistory(e.ID, e)
+	s.events.Publish("execution.updated", map[string]any{
+		"executionId": e.ID,
+		"application": e.Application,
+		"name":        e.Name,
+		"status":      string(e.Status),
+	})
 }
 
 func (s *Server) handleOrchestrate(w http.ResponseWriter, r *http.Request) {

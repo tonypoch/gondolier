@@ -134,6 +134,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 	go ig.StartPoller(ctx, time.Duration(cfg.DockerPollIntervalSec)*time.Second)
 	go ec.StartScheduler(ctx)
 	go ke.StartReconciler(ctx)
+	go ga.StartRelay(ctx)
 
 	if seedDemo {
 		if err := seedDemoData(ctx, cfg.DoganaURL); err != nil {
@@ -255,7 +256,9 @@ func runSingleService(name string, cfg config.Config) error {
 		}
 	case "dogana":
 		port = cfg.Ports.Dogana
-		handler = dogana.New(cfg).Handler()
+		g := dogana.New(cfg)
+		go g.StartRelay(ctx)
+		handler = g.Handler()
 	case "piazza":
 		port = cfg.Ports.Piazza
 		s, e := piazza.New(cfg.DoganaURL)

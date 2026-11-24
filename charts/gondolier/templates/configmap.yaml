@@ -11,6 +11,14 @@ data:
   GONDOLIER_CONSIGLIO_ENABLED: {{ .Values.globalConfig.consiglioEnabled | quote }}
   GONDOLIER_AUTH_ENABLED: {{ .Values.globalConfig.authEnabled | quote }}
   GONDOLIER_ANCORA_INTERVAL_MS: {{ .Values.globalConfig.ancoraIntervalMs | quote }}
+  GONDOLIER_OIDC_ENABLED: {{ .Values.oidc.enabled | quote }}
+  GONDOLIER_OIDC_PROVIDER_TYPE: {{ .Values.oidc.providerType | quote }}
+  GONDOLIER_OIDC_ISSUER_URL: {{ .Values.oidc.issuerUrl | quote }}
+  GONDOLIER_OIDC_CLIENT_ID: {{ .Values.oidc.clientId | quote }}
+  GONDOLIER_OIDC_REDIRECT_URL: {{ .Values.oidc.redirectUrl | quote }}
+  GONDOLIER_OIDC_SCOPES: {{ .Values.oidc.scopes | quote }}
+  GONDOLIER_OIDC_GROUPS_CLAIM: {{ .Values.oidc.groupsClaim | quote }}
+  GONDOLIER_OIDC_ADMIN_GROUP: {{ .Values.oidc.adminGroup | quote }}
   GONDOLIER_DOCKER_REGISTRY_URL: {{ .Values.dockerRegistry.url | quote }}
   GONDOLIER_DOCKER_REGISTRY_PULL_HOST: {{ .Values.dockerRegistry.pullHost | quote }}
   GONDOLIER_DOCKER_POLL_INTERVAL_SEC: {{ .Values.dockerRegistry.pollIntervalSec | quote }}
