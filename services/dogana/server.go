@@ -57,7 +57,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.AuthEnabled && s.cfg.AuthToken != "" && r.URL.Path != "/health" && r.URL.Path != "/version" {
+		if s.cfg.AuthEnabled && s.cfg.AuthToken != "" && r.URL.Path != "/health" && r.URL.Path != "/version" && r.URL.Path != "/metrics" {
 			authz := r.Header.Get("Authorization")
 			if authz != "Bearer "+s.cfg.AuthToken {
 				httpx.WriteError(w, http.StatusUnauthorized, "missing or invalid Bearer token")
@@ -127,12 +127,17 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /events", s.handleListEvents)
 	s.mux.HandleFunc("GET /notifications", s.handleListNotifications)
 
-	// CI / Builds / Artifacts (Arsenale)
+	// CI / Builds / Artifacts / Docker Registry (Arsenale)
 	s.mux.HandleFunc("GET /v2/builds", s.handleListMasters)
 	s.mux.HandleFunc("GET /masters", s.handleListMasters)
 	s.mux.HandleFunc("POST /masters/{master}/jobs/{job}", s.handleTriggerBuild)
 	s.mux.HandleFunc("GET /builds/all/{master}/{job}", s.handleListBuilds)
 	s.mux.HandleFunc("GET /artifacts", s.handleListArtifacts)
+	s.mux.HandleFunc("GET /dockerRegistry/accounts", s.handleListDockerRegistries)
+	s.mux.HandleFunc("POST /dockerRegistry/accounts", s.handleUpsertDockerRegistry)
+	s.mux.HandleFunc("DELETE /dockerRegistry/accounts/{name}", s.handleDeleteDockerRegistry)
+	s.mux.HandleFunc("GET /dockerRegistry/tags", s.handleListDockerTags)
+	s.mux.HandleFunc("POST /dockerRegistry/sync", s.handleSyncDockerRegistries)
 
 	// Bakery (Murano)
 	s.mux.HandleFunc("GET /bakeOptions", s.handleBakeOptions)
@@ -514,6 +519,34 @@ func (s *Server) handleListBuilds(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListArtifacts(w http.ResponseWriter, r *http.Request) {
 	s.proxyJSON(w, r, s.arsenale, http.MethodGet, "/artifacts")
+}
+
+func (s *Server) handleListDockerRegistries(w http.ResponseWriter, r *http.Request) {
+	s.proxyJSON(w, r, s.arsenale, http.MethodGet, "/dockerRegistry/accounts")
+}
+
+func (s *Server) handleUpsertDockerRegistry(w http.ResponseWriter, r *http.Request) {
+	s.proxyJSON(w, r, s.arsenale, http.MethodPost, "/dockerRegistry/accounts")
+}
+
+func (s *Server) handleDeleteDockerRegistry(w http.ResponseWriter, r *http.Request) {
+	s.proxyJSON(w, r, s.arsenale, http.MethodDelete, "/dockerRegistry/accounts/"+url.PathEscape(r.PathValue("name")))
+}
+
+func (s *Server) handleListDockerTags(w http.ResponseWriter, r *http.Request) {
+	q := ""
+	if r.URL.RawQuery != "" {
+		q = "?" + r.URL.RawQuery
+	}
+	s.proxyJSON(w, r, s.arsenale, http.MethodGet, "/dockerRegistry/tags"+q)
+}
+
+func (s *Server) handleSyncDockerRegistries(w http.ResponseWriter, r *http.Request) {
+	q := ""
+	if r.URL.RawQuery != "" {
+		q = "?" + r.URL.RawQuery
+	}
+	s.proxyJSON(w, r, s.arsenale, http.MethodPost, "/dockerRegistry/sync"+q)
 }
 
 func (s *Server) handleBakeOptions(w http.ResponseWriter, r *http.Request) {

@@ -18,10 +18,10 @@ Gondolier contains eleven microservices and one shared library (`fondamenta`). T
 | `vaporetto` | `7103` | Syncs live Kubernetes resources through the K8s API and manages server groups. |
 | `archivio` | `7104` | Stores applications, pipelines, projects, and revision history. |
 | `campanile` | `7105` | Processes events, runs cron schedules, and sends notifications. |
-| `arsenale` | `7106` | Connects build servers and tracks software artifacts. |
+| `arsenale` | `7106` | Polls Docker Registry v2 APIs, runs CI builds, and tracks software artifacts. |
 | `murano` | `7107` | Builds machine images and renders manifests with `helm` and `kustomize`. |
 | `consiglio` | `7108` | Evaluates role permissions for applications and cloud accounts. |
-| `vedetta` | `7109` | Runs canary analysis with the Mann-Whitney U statistical test. |
+| `vedetta` | `7109` | Queries Prometheus metrics and runs the Mann-Whitney U canary test. |
 | `ancora` | `7110` | Compares desired environment specs with active infrastructure and fixes drift. |
 | `fondamenta` | — | Provides shared data models, storage, HTTP clients, and the pipeline expressions parser. |
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,21 +17,30 @@ import (
 	"gondolier/fondamenta/storage"
 )
 
+// RegistryInit holds optional initial Docker Registry v2 configuration for Arsenale.
+type RegistryInit struct {
+	Address       string
+	ClientAddress string
+}
+
 // Server implements the Arsenale CI/SCM/Registry integration service.
 type Server struct {
-	startedAt time.Time
-	campanile *client.Client
-	masters   *storage.Store[model.BuildMaster]
-	builds    *storage.Store[model.Build]
-	artifacts *storage.Store[model.Artifact]
+	startedAt  time.Time
+	campanile  *client.Client
+	masters    *storage.Store[model.BuildMaster]
+	builds     *storage.Store[model.Build]
+	artifacts  *storage.Store[model.Artifact]
+	registries *storage.Store[model.DockerRegistryAccount]
+	tags       *storage.Store[model.DockerTagRecord]
 
-	mu      sync.Mutex
-	seqNums map[string]int
-	mux     *http.ServeMux
+	mu             sync.Mutex
+	seqNums        map[string]int
+	seededAccounts map[string]bool
+	mux            *http.ServeMux
 }
 
 // New creates a new Arsenale service.
-func New(dataDir, campanileURL string) (*Server, error) {
+func New(dataDir, campanileURL string, regInit ...RegistryInit) (*Server, error) {
 	dir := ""
 	if dataDir != "" {
 		dir = filepath.Join(dataDir, "arsenale")
@@ -47,12 +57,30 @@ func New(dataDir, campanileURL string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	registries, err := storage.New[model.DockerRegistryAccount](dir, "registries.json")
+	if err != nil {
+		return nil, err
+	}
+	tags, err := storage.New[model.DockerTagRecord](dir, "docker_tags.json")
+	if err != nil {
+		return nil, err
+	}
 
 	// Register default local & CI masters if none exist.
 	if masters.Count() == 0 {
 		_ = masters.PutNoHistory("gondolier-ci", model.BuildMaster{Name: "gondolier-ci", Type: "local", Enabled: true})
 		_ = masters.PutNoHistory("github-actions", model.BuildMaster{Name: "github-actions", Type: "github-actions", Address: "https://api.github.com", Enabled: true})
 		_ = masters.PutNoHistory("jenkins-primary", model.BuildMaster{Name: "jenkins-primary", Type: "jenkins", Address: "http://jenkins.internal:8080", Enabled: true})
+	}
+
+	// Register default Docker Registry v2 account if configured via environment/init.
+	if len(regInit) > 0 && strings.TrimSpace(regInit[0].Address) != "" {
+		_ = registries.PutNoHistory("default-registry", model.DockerRegistryAccount{
+			Name:          "default-registry",
+			Address:       regInit[0].Address,
+			ClientAddress: regInit[0].ClientAddress,
+			Enabled:       true,
+		})
 	}
 
 	seq := make(map[string]int)
@@ -64,13 +92,16 @@ func New(dataDir, campanileURL string) (*Server, error) {
 	}
 
 	s := &Server{
-		startedAt: time.Now(),
-		campanile: client.New(campanileURL),
-		masters:   masters,
-		builds:    builds,
-		artifacts: artifacts,
-		seqNums:   seq,
-		mux:       http.NewServeMux(),
+		startedAt:      time.Now(),
+		campanile:      client.New(campanileURL),
+		masters:        masters,
+		builds:         builds,
+		artifacts:      artifacts,
+		registries:     registries,
+		tags:           tags,
+		seqNums:        seq,
+		seededAccounts: make(map[string]bool),
+		mux:            http.NewServeMux(),
 	}
 	s.routes()
 	return s, nil
@@ -91,6 +122,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /builds/status/{buildNumber}/{master}/{job}", s.handleGetBuild)
 	s.mux.HandleFunc("GET /artifacts", s.handleListArtifacts)
 	s.mux.HandleFunc("POST /artifacts", s.handleRegisterArtifact)
+
+	// Docker Registry v2 endpoints
+	s.mux.HandleFunc("GET /dockerRegistry/accounts", s.handleListRegistries)
+	s.mux.HandleFunc("POST /dockerRegistry/accounts", s.handleUpsertRegistry)
+	s.mux.HandleFunc("DELETE /dockerRegistry/accounts/{name}", s.handleDeleteRegistry)
+	s.mux.HandleFunc("GET /dockerRegistry/tags", s.handleListDockerTags)
+	s.mux.HandleFunc("POST /dockerRegistry/sync", s.handleSyncDockerRegistries)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -192,9 +230,7 @@ func (s *Server) handleTriggerBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Emit CI build event to Campanile asynchronously so matching triggers fire.
 	go s.notifyCampanileBuild(build)
-
 	httpx.WriteJSON(w, http.StatusOK, build)
 }
 
@@ -269,26 +305,82 @@ func (s *Server) handleRegisterArtifact(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Notify Campanile of new artifact / docker image push.
-	go func(art model.Artifact) {
-		if s.campanile.BaseURL == "" {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = s.campanile.DoJSON(ctx, http.MethodPost, "/", model.Event{
-			Details: model.EventDetails{
-				Source:  "arsenale",
-				Type:    "docker",
-				Created: model.NowMillis(),
-			},
-			Content: map[string]any{
-				"repository": art.Name,
-				"tag":        art.Version,
-				"reference":  art.Reference,
-				"artifacts":  []model.Artifact{art},
-			},
-		}, nil)
-	}(a)
+	go s.emitDockerEvent(a.ArtifactAccount, "", a.Name, a.Version, "", a)
 	httpx.WriteJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleListRegistries(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, s.registries.List())
+}
+
+func (s *Server) handleUpsertRegistry(w http.ResponseWriter, r *http.Request) {
+	var acc model.DockerRegistryAccount
+	if err := httpx.DecodeJSON(r, &acc); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if acc.Name == "" || acc.Address == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "registry name and address are required")
+		return
+	}
+	if !acc.Enabled {
+		acc.Enabled = true
+	}
+	if err := s.registries.PutNoHistory(acc.Name, acc); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Baseline-index current tags on newly registered account so future pushes fire events.
+	_, _ = s.pollSingleRegistry(r.Context(), acc, false)
+	s.mu.Lock()
+	s.seededAccounts[acc.Name] = true
+	s.mu.Unlock()
+
+	httpx.WriteJSON(w, http.StatusOK, acc)
+}
+
+func (s *Server) handleDeleteRegistry(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	_ = s.registries.Delete(name)
+	s.mu.Lock()
+	delete(s.seededAccounts, name)
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListDockerTags(w http.ResponseWriter, r *http.Request) {
+	accFilter := r.URL.Query().Get("account")
+	repoFilter := r.URL.Query().Get("repository")
+	out := make([]model.DockerTagRecord, 0)
+	for _, rec := range s.tags.List() {
+		if accFilter != "" && rec.Account != accFilter {
+			continue
+		}
+		if repoFilter != "" && rec.Repository != repoFilter {
+			continue
+		}
+		out = append(out, rec)
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleSyncDockerRegistries(w http.ResponseWriter, r *http.Request) {
+	// Ensure any unseeded accounts are marked seeded if requested via ?emit=true, or run normal delta poll.
+	if r.URL.Query().Get("emit") == "true" {
+		s.mu.Lock()
+		for _, acc := range s.registries.List() {
+			s.seededAccounts[acc.Name] = true
+		}
+		s.mu.Unlock()
+	}
+	arts, err := s.PollRegistries(r.Context(), true)
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"discovered": arts,
+		"count":      len(arts),
+		"error":      errMsg,
+	})
 }

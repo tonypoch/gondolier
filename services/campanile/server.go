@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -197,6 +198,16 @@ func (s *Server) processEvent(ctx context.Context, ev model.Event) []string {
 						execTrigger.BuildInfo = lb
 					}
 				}
+				if tag, ok := ev.Content["tag"].(string); ok && tag != "" {
+					execTrigger.Tag = tag
+				}
+				if repo, ok := ev.Content["repository"].(string); ok && repo != "" {
+					execTrigger.Repository = repo
+				}
+				if rawArts, ok := ev.Content["artifacts"]; ok && rawArts != nil {
+					b, _ := json.Marshal(rawArts)
+					_ = json.Unmarshal(b, &execTrigger.Artifacts)
+				}
 				if pmap, ok := ev.Content["payload"].(map[string]any); ok {
 					execTrigger.Payload = pmap
 				}
@@ -256,13 +267,27 @@ func matchesTrigger(t model.Trigger, ev model.Event) bool {
 		if ev.Details.Type != "docker" {
 			return false
 		}
+		acc, _ := ev.Content["account"].(string)
 		repo, _ := ev.Content["repository"].(string)
+		reg, _ := ev.Content["registry"].(string)
 		tag, _ := ev.Content["tag"].(string)
-		if t.Repository != "" && t.Repository != repo {
+		if t.Account != "" && t.Account != acc {
 			return false
 		}
+		if t.Repository != "" {
+			fullRepo := repo
+			if reg != "" && !strings.HasPrefix(repo, reg+"/") {
+				fullRepo = reg + "/" + repo
+			}
+			if t.Repository != repo && t.Repository != fullRepo {
+				return false
+			}
+		}
 		if t.Tag != "" && t.Tag != tag {
-			return false
+			re, err := regexp.Compile("^" + t.Tag + "$")
+			if err != nil || !re.MatchString(tag) {
+				return false
+			}
 		}
 		return true
 

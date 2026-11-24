@@ -551,6 +551,7 @@ type CanaryMetricResult struct {
 	UStatistic           float64  `json:"uStatistic"`
 	Ratio                float64  `json:"ratio"`
 	Critical             bool     `json:"critical,omitempty"`
+	DataSource           string   `json:"dataSource,omitempty"` // prometheus, inline, synthetic
 }
 
 // CanaryGroupScore summarizes one metric group.
@@ -630,6 +631,28 @@ type BuildMaster struct {
 	Type    string `json:"type"` // jenkins, github-actions, gitlab, local
 	Address string `json:"address,omitempty"`
 	Enabled bool   `json:"enabled"`
+}
+
+// DockerRegistryAccount represents an OCI / Docker Registry v2 endpoint polled by Arsenale.
+type DockerRegistryAccount struct {
+	Name          string   `json:"name"`
+	Address       string   `json:"address"`                 // HTTP(S) endpoint for /v2/_catalog, e.g. http://k3d-registry.localhost:5000
+	ClientAddress string   `json:"clientAddress,omitempty"` // Optional image pull host, e.g. k3d-registry.localhost:5111
+	Repositories  []string `json:"repositories,omitempty"`  // Optional explicit list; empty means discover via /v2/_catalog
+	Username      string   `json:"username,omitempty"`
+	Password      string   `json:"password,omitempty"`
+	Insecure      bool     `json:"insecure,omitempty"`
+	Enabled       bool     `json:"enabled"`
+}
+
+// DockerTagRecord tracks a discovered OCI/Docker image tag and digest in Arsenale.
+type DockerTagRecord struct {
+	Account    string `json:"account"`
+	Repository string `json:"repository"`
+	Tag        string `json:"tag"`
+	Digest     string `json:"digest,omitempty"`
+	Reference  string `json:"reference"`
+	FirstSeen  int64  `json:"firstSeen"`
 }
 
 // Build represents a CI job build tracked by Arsenale.

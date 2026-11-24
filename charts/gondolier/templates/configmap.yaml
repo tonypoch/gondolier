@@ -11,6 +11,14 @@ data:
   GONDOLIER_CONSIGLIO_ENABLED: {{ .Values.globalConfig.consiglioEnabled | quote }}
   GONDOLIER_AUTH_ENABLED: {{ .Values.globalConfig.authEnabled | quote }}
   GONDOLIER_ANCORA_INTERVAL_MS: {{ .Values.globalConfig.ancoraIntervalMs | quote }}
+  GONDOLIER_DOCKER_REGISTRY_URL: {{ .Values.dockerRegistry.url | quote }}
+  GONDOLIER_DOCKER_REGISTRY_PULL_HOST: {{ .Values.dockerRegistry.pullHost | quote }}
+  GONDOLIER_DOCKER_POLL_INTERVAL_SEC: {{ .Values.dockerRegistry.pollIntervalSec | quote }}
+  {{- if .Values.prometheus.externalUrl }}
+  GONDOLIER_PROMETHEUS_URL: {{ .Values.prometheus.externalUrl | quote }}
+  {{- else if .Values.prometheus.enabled }}
+  GONDOLIER_PROMETHEUS_URL: {{ printf "http://%s-prometheus:%v" $full .Values.prometheus.port | quote }}
+  {{- end }}
   {{- if $isMono }}
   GONDOLIER_ARCHIVIO_URL: "http://127.0.0.1:{{ .Values.services.archivio.port }}"
   GONDOLIER_VAPORETTO_URL: "http://127.0.0.1:{{ .Values.services.vaporetto.port }}"

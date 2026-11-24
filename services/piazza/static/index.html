@@ -483,6 +483,7 @@
         <div class="gdl-panel-header">
           <span>Vedetta Automated Canary Analysis (MannWhitneyJudge-v1.0 · Mann-Whitney U)</span>
           <div class="row">
+            <button class="btn btn-xs" onclick="runCanary('prometheus')">▶ Run Live Prometheus Canary</button>
             <button class="btn btn-ok btn-xs" onclick="runCanary('healthy')">▶ Run Baseline=Canary (Pass)</button>
             <button class="btn btn-warn btn-xs" onclick="runCanary('marginal')">▶ Run Latency Regression (Marginal)</button>
             <button class="btn btn-err btn-xs" onclick="runCanary('degraded')">▶ Run 5xx Spike (Fail)</button>
@@ -1151,18 +1152,49 @@ async function rollbackCluster(application, account, region, cluster) {
 }
 
 async function runCanary(mode) {
-  const baseErr = [0.1,0.12,0.09,0.11,0.1,0.13,0.08,0.11,0.1,0.12];
-  const baseLat = [42,44,41,45,43,42,46,44,43,41];
-  const inlineMetrics = mode === 'healthy'
-    ? { http_5xx_rate: { control: baseErr, experiment: [0.1,0.11,0.1,0.12,0.09,0.11,0.1,0.12,0.11,0.1] }, http_latency_p99_ms: { control: baseLat, experiment: [43,45,42,44,43,45,44,42,43,44] } }
-    : mode === 'marginal'
-    ? { http_5xx_rate: { control: baseErr, experiment: [0.1,0.11,0.1,0.12,0.09,0.11,0.1,0.12,0.11,0.1] }, http_latency_p99_ms: { control: baseLat, experiment: [160,175,168,182,170,165,179,172,169,174] } }
-    : { http_5xx_rate: { control: baseErr, experiment: [4.2,5.1,4.8,6.0,5.5,4.9,5.3,6.1,5.7,5.2] }, http_latency_p99_ms: { control: baseLat, experiment: [180,195,210,185,205,190,220,200,195,215] } };
+  let payload;
+  if (mode === 'prometheus') {
+    payload = {
+      application: currentApp || 'gondolier-demo',
+      metricsAccountName: 'prometheus-local',
+      thresholds: { pass: 75, marginal: 50 },
+      canaryConfig: {
+        name: 'live-prometheus-canary',
+        metrics: [
+          {
+            name: 'service_up_availability',
+            groups: ['availability'],
+            query: { type: 'prometheus', metricName: 'gondolier_service_up', scopeLabel: 'gondolier_service' },
+            analysisConfigurations: { canary: { direction: 'decrease', critical: true } }
+          },
+          {
+            name: 'goroutines_saturation',
+            groups: ['saturation'],
+            query: { type: 'prometheus', metricName: 'go_goroutines', scopeLabel: 'gondolier_service' },
+            analysisConfigurations: { canary: { direction: 'increase', effectSize: 5.0 } }
+          }
+        ],
+        classifier: { groupWeights: { availability: 60, saturation: 40 } }
+      },
+      scopes: {
+        default: {
+          controlScope: { scope: 'archivio', step: 3 },
+          experimentScope: { scope: 'doge', step: 3 }
+        }
+      }
+    };
+  } else {
+    const baseErr = [0.1,0.12,0.09,0.11,0.1,0.13,0.08,0.11,0.1,0.12];
+    const baseLat = [42,44,41,45,43,42,46,44,43,41];
+    const inlineMetrics = mode === 'healthy'
+      ? { http_5xx_rate: { control: baseErr, experiment: [0.1,0.11,0.1,0.12,0.09,0.11,0.1,0.12,0.11,0.1] }, http_latency_p99_ms: { control: baseLat, experiment: [43,45,42,44,43,45,44,42,43,44] } }
+      : mode === 'marginal'
+      ? { http_5xx_rate: { control: baseErr, experiment: [0.1,0.11,0.1,0.12,0.09,0.11,0.1,0.12,0.11,0.1] }, http_latency_p99_ms: { control: baseLat, experiment: [160,175,168,182,170,165,179,172,169,174] } }
+      : { http_5xx_rate: { control: baseErr, experiment: [4.2,5.1,4.8,6.0,5.5,4.9,5.3,6.1,5.7,5.2] }, http_latency_p99_ms: { control: baseLat, experiment: [180,195,210,185,205,190,220,200,195,215] } };
+    payload = { application: currentApp || 'gondolier-demo', thresholds: { pass: 75, marginal: 50 }, inlineMetrics };
+  }
 
-  const res = await api('/v2/canaries/canary', {
-    method: 'POST',
-    body: JSON.stringify({ application: currentApp || 'gondolier-demo', thresholds: { pass: 75, marginal: 50 }, inlineMetrics })
-  });
+  const res = await api('/v2/canaries/canary', { method: 'POST', body: JSON.stringify(payload) });
   const r = res.execution.result;
   document.getElementById('canaryResult').innerHTML = `
     <div class="row" style="margin-bottom:12px;">
@@ -1171,11 +1203,12 @@ async function runCanary(mode) {
       <span class="muted">${r.classificationReason}</span>
     </div>
     <table>
-      <thead><tr><th>Metric</th><th>Baseline Mean</th><th>Canary Mean</th><th>Effect Ratio</th><th>Mann-Whitney p-value</th><th>Classification</th></tr></thead>
+      <thead><tr><th>Metric</th><th>Source</th><th>Baseline Mean</th><th>Canary Mean</th><th>Effect Ratio</th><th>Mann-Whitney p-value</th><th>Classification</th></tr></thead>
       <tbody>
         ${r.judgeResult.results.map(m => `
           <tr>
             <td><strong>${m.name}</strong> ${m.critical ? '<span class="status-label st-err">CRITICAL</span>' : ''}</td>
+            <td><code>${m.dataSource || '-'}</code></td>
             <td>${m.controlMean}</td>
             <td>${m.experimentMean}</td>
             <td>${m.ratio}x</td>

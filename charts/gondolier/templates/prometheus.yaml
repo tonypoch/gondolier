@@ -1,0 +1,91 @@
+{{- if .Values.prometheus.enabled }}
+{{- $root := . -}}
+{{- $full := include "gondolier.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-prometheus-config
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: {{ .Values.prometheus.scrapeInterval | default "5s" }}
+      evaluation_interval: {{ .Values.prometheus.scrapeInterval | default "5s" }}
+    scrape_configs:
+      - job_name: "gondolier"
+        metrics_path: /metrics
+        static_configs:
+          {{- range $svcName, $svc := .Values.services }}
+          {{- if $svc.enabled }}
+          - targets: [{{ printf "%s-%s:%v" $full $svcName $svc.port | quote }}]
+            labels:
+              gondolier_service: {{ $svcName | quote }}
+          {{- end }}
+          {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-prometheus
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "gondolier.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: prometheus
+  template:
+    metadata:
+      labels:
+        {{- include "gondolier.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: prometheus
+    spec:
+      containers:
+        - name: prometheus
+          image: {{ .Values.prometheus.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--storage.tsdb.retention.time=6h"
+          ports:
+            - name: http
+              containerPort: {{ .Values.prometheus.port }}
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: tsdb
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $full }}-prometheus-config
+        - name: tsdb
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-prometheus
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.prometheus.port }}
+      targetPort: http
+  selector:
+    {{- include "gondolier.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: prometheus
+{{- end }}

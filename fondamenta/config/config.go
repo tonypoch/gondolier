@@ -23,12 +23,16 @@ const (
 
 // Config holds service endpoints, ports, persistence, and feature flags for Gondolier.
 type Config struct {
-	Host             string `json:"host"`
-	DataDir          string `json:"dataDir"`
-	ConsiglioEnabled bool   `json:"consiglioEnabled"`
-	AuthEnabled      bool   `json:"authEnabled"`
-	AuthToken        string `json:"authToken,omitempty"`
-	AncoraIntervalMs int    `json:"ancoraIntervalMs"`
+	Host                   string `json:"host"`
+	DataDir                string `json:"dataDir"`
+	ConsiglioEnabled       bool   `json:"consiglioEnabled"`
+	AuthEnabled            bool   `json:"authEnabled"`
+	AuthToken              string `json:"authToken,omitempty"`
+	AncoraIntervalMs       int    `json:"ancoraIntervalMs"`
+	DockerRegistryURL      string `json:"dockerRegistryUrl,omitempty"`
+	DockerRegistryPullHost string `json:"dockerRegistryPullHost,omitempty"`
+	DockerPollIntervalSec  int    `json:"dockerPollIntervalSec"`
+	PrometheusURL          string `json:"prometheusUrl,omitempty"`
 
 	ArchivioURL  string `json:"archivioUrl"`
 	VaporettoURL string `json:"vaporettoUrl"`
@@ -78,13 +82,17 @@ func Default() Config {
 	}
 
 	cfg := Config{
-		Host:             host,
-		DataDir:          envStr("GONDOLIER_DATA_DIR", "./data"),
-		ConsiglioEnabled: envBool("GONDOLIER_CONSIGLIO_ENABLED", false),
-		AuthEnabled:      envBool("GONDOLIER_AUTH_ENABLED", false),
-		AuthToken:        envStr("GONDOLIER_AUTH_TOKEN", ""),
-		AncoraIntervalMs: envInt("GONDOLIER_ANCORA_INTERVAL_MS", 5000),
-		Ports:            ports,
+		Host:                   host,
+		DataDir:                envStr("GONDOLIER_DATA_DIR", "./data"),
+		ConsiglioEnabled:       envBool("GONDOLIER_CONSIGLIO_ENABLED", false),
+		AuthEnabled:            envBool("GONDOLIER_AUTH_ENABLED", false),
+		AuthToken:              envStr("GONDOLIER_AUTH_TOKEN", ""),
+		AncoraIntervalMs:       envInt("GONDOLIER_ANCORA_INTERVAL_MS", 5000),
+		DockerRegistryURL:      envStr("GONDOLIER_DOCKER_REGISTRY_URL", ""),
+		DockerRegistryPullHost: envStr("GONDOLIER_DOCKER_REGISTRY_PULL_HOST", ""),
+		DockerPollIntervalSec:  envInt("GONDOLIER_DOCKER_POLL_INTERVAL_SEC", 5),
+		PrometheusURL:          envStr("GONDOLIER_PROMETHEUS_URL", ""),
+		Ports:                  ports,
 	}
 	cfg.ApplyHost(host)
 

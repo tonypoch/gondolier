@@ -14,6 +14,7 @@ import (
 
 	"gondolier/fondamenta/exprlang"
 	"gondolier/fondamenta/httpx"
+	"gondolier/fondamenta/metrics"
 	"gondolier/fondamenta/model"
 )
 
@@ -251,6 +252,12 @@ func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execCont
 		}
 	}
 	s.saveExec(final)
+	metrics.Default().IncCounter(
+		"gondolier_doge_executions_total",
+		"Total completed pipeline executions in Doge.",
+		map[string]string{"application": final.Application, "status": string(final.Status)},
+		1,
+	)
 
 	if final.Status == model.StatusSucceeded {
 		s.emitCampanileEvent(final, "doge:pipeline:complete")
@@ -771,6 +778,23 @@ func buildExprContext(exec model.Execution) map[string]any {
 	if params == nil {
 		params = map[string]any{}
 	}
+	var artMaps []any
+	for _, a := range exec.Trigger.Artifacts {
+		artMaps = append(artMaps, map[string]any{
+			"type":      a.Type,
+			"name":      a.Name,
+			"version":   a.Version,
+			"reference": a.Reference,
+			"location":  a.Location,
+		})
+	}
+	ref := ""
+	if len(exec.Trigger.Artifacts) > 0 {
+		ref = exec.Trigger.Artifacts[0].Reference
+	} else if r, ok := exec.Trigger.Payload["reference"].(string); ok {
+		ref = r
+	}
+
 	ctx := map[string]any{
 		"execution": map[string]any{
 			"id":          exec.ID,
@@ -782,6 +806,10 @@ func buildExprContext(exec model.Execution) map[string]any {
 		"trigger": map[string]any{
 			"type":       exec.Trigger.Type,
 			"user":       exec.Trigger.User,
+			"tag":        exec.Trigger.Tag,
+			"repository": exec.Trigger.Repository,
+			"reference":  ref,
+			"artifacts":  artMaps,
 			"parameters": params,
 			"buildInfo":  exec.Trigger.BuildInfo,
 			"payload":    exec.Trigger.Payload,

@@ -54,7 +54,10 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 	if err != nil {
 		return fmt.Errorf("murano init: %w", err)
 	}
-	ig, err := arsenale.New(cfg.DataDir, cfg.CampanileURL)
+	ig, err := arsenale.New(cfg.DataDir, cfg.CampanileURL, arsenale.RegistryInit{
+		Address:       cfg.DockerRegistryURL,
+		ClientAddress: cfg.DockerRegistryPullHost,
+	})
 	if err != nil {
 		return fmt.Errorf("arsenale init: %w", err)
 	}
@@ -62,7 +65,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 	if err != nil {
 		return fmt.Errorf("campanile init: %w", err)
 	}
-	ka, err := vedetta.New(cfg.DataDir, cfg.ArchivioURL)
+	ka, err := vedetta.New(cfg.DataDir, cfg.ArchivioURL, cfg.PrometheusURL)
 	if err != nil {
 		return fmt.Errorf("vedetta init: %w", err)
 	}
@@ -128,6 +131,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 
 	// Start background schedulers/reconcilers
 	go cd.StartSyncLoop(ctx, 3*time.Second)
+	go ig.StartPoller(ctx, time.Duration(cfg.DockerPollIntervalSec)*time.Second)
 	go ec.StartScheduler(ctx)
 	go ke.StartReconciler(ctx)
 
@@ -202,9 +206,13 @@ func runSingleService(name string, cfg config.Config) error {
 		}
 	case "arsenale":
 		port = cfg.Ports.Arsenale
-		s, e := arsenale.New(cfg.DataDir, cfg.CampanileURL)
+		s, e := arsenale.New(cfg.DataDir, cfg.CampanileURL, arsenale.RegistryInit{
+			Address:       cfg.DockerRegistryURL,
+			ClientAddress: cfg.DockerRegistryPullHost,
+		})
 		err = e
 		if e == nil {
+			go s.StartPoller(ctx, time.Duration(cfg.DockerPollIntervalSec)*time.Second)
 			handler = s.Handler()
 		}
 	case "campanile":
@@ -217,7 +225,7 @@ func runSingleService(name string, cfg config.Config) error {
 		}
 	case "vedetta":
 		port = cfg.Ports.Vedetta
-		s, e := vedetta.New(cfg.DataDir, cfg.ArchivioURL)
+		s, e := vedetta.New(cfg.DataDir, cfg.ArchivioURL, cfg.PrometheusURL)
 		err = e
 		if e == nil {
 			handler = s.Handler()

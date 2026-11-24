@@ -31,6 +31,20 @@ globalConfig:
   authToken: ""
   ancoraIntervalMs: 5000
 
+# Optional Docker Registry v2 polled by Arsenale for automatic pipeline triggers
+dockerRegistry:
+  url: ""
+  pullHost: ""
+  pollIntervalSec: 5
+
+# Optional in-cluster Prometheus server scraping /metrics from all Gondolier services for Vedetta
+prometheus:
+  enabled: false
+  image: prom/prometheus:v2.55.1
+  port: 9090
+  scrapeInterval: 3s
+  externalUrl: ""
+
 persistence:
   enabled: true
   storageClass: ""

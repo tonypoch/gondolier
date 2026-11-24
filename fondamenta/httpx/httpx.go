@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"time"
+
+	"gondolier/fondamenta/metrics"
 )
 
 const (
@@ -84,11 +87,13 @@ func NewID() string {
 	return hex.EncodeToString(b)
 }
 
-// Wrap applies standard CORS, request ID, recovery, and structured logging middleware.
+// Wrap applies standard CORS, request ID, recovery, Prometheus /metrics, and structured logging middleware.
 func Wrap(serviceName string, h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
+	boot := time.Now()
+	reg := metrics.Default()
+	reg.SetGauge("gondolier_service_up", "Whether the Gondolier microservice is up (1 = UP).", map[string]string{"service": serviceName}, 1)
 
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GONDOLIER-USER, X-Request-Id")
@@ -97,6 +102,14 @@ func Wrap(serviceName string, h http.Handler) http.Handler {
 			return
 		}
 
+		// Built-in Prometheus scrape endpoint for every microservice.
+		if r.Method == http.MethodGet && r.URL.Path == "/metrics" {
+			reg.SetGauge("gondolier_service_uptime_seconds", "Uptime of the Gondolier microservice in seconds.", map[string]string{"service": serviceName}, time.Since(boot).Seconds())
+			reg.ServeHTTP(w, r)
+			return
+		}
+
+		start := time.Now()
 		reqID := r.Header.Get(HeaderRequestID)
 		if reqID == "" {
 			reqID = NewID()[:12]
@@ -119,13 +132,34 @@ func Wrap(serviceName string, h http.Handler) http.Handler {
 
 		h.ServeHTTP(rw, r)
 
+		durMs := float64(time.Since(start).Microseconds()) / 1000.0
+		reg.IncCounter(
+			"gondolier_http_requests_total",
+			"Total HTTP requests handled by Gondolier services.",
+			map[string]string{
+				"service": serviceName,
+				"method":  r.Method,
+				"status":  strconv.Itoa(rw.status),
+			},
+			1,
+		)
+		reg.ObserveDurationMs(
+			"gondolier_http_request_duration_ms",
+			"HTTP request latency in milliseconds",
+			map[string]string{
+				"service": serviceName,
+				"method":  r.Method,
+			},
+			durMs,
+		)
+
 		if r.URL.Path != "/health" {
 			slog.Debug("http request",
 				"service", serviceName,
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", rw.status,
-				"duration_ms", time.Since(start).Milliseconds(),
+				"duration_ms", durMs,
 			)
 		}
 	})
