@@ -13,6 +13,8 @@ The chart includes three configuration profiles:
 - [`values-dev.yaml`](./values-dev.yaml): Parameters for local KinD or k3d clusters.
 - [`values-prod.yaml`](./values-prod.yaml): Parameters for high availability, autoscaling, Ingress, RBAC, and network policies.
 
+Set `postgresql.enabled=true` to deploy an in-cluster PostgreSQL database for shared state and Doge crash recovery.
+
 ---
 
 ## 2. Procedures

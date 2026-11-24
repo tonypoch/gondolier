@@ -57,6 +57,20 @@ prometheus:
   scrapeInterval: 3s
   externalUrl: ""
 
+# Optional shared PostgreSQL database for stateful services and multi-replica Doge crash recovery
+postgresql:
+  enabled: false
+  image: postgres:16-alpine
+  port: 5432
+  database: gondolier
+  username: gondolier
+  password: gondolier
+  externalUrl: ""
+  persistence:
+    enabled: false
+    storageClass: ""
+    size: 5Gi
+
 persistence:
   enabled: true
   storageClass: ""

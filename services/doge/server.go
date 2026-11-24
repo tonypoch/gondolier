@@ -3,6 +3,7 @@ package doge
 import (
 	"context"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -30,19 +31,23 @@ type Config struct {
 
 // Server implements the Doge pipeline & orchestration engine.
 type Server struct {
-	startedAt time.Time
-	archivio  *client.Client
-	vaporetto *client.Client
-	campanile *client.Client
-	arsenale  *client.Client
-	murano    *client.Client
-	vedetta   *client.Client
+	startedAt  time.Time
+	instanceID string
+	leaseTTL   time.Duration
+	archivio   *client.Client
+	vaporetto  *client.Client
+	campanile  *client.Client
+	arsenale   *client.Client
+	murano     *client.Client
+	vedetta    *client.Client
 
-	executions *storage.Store[model.Execution]
-	events     *sse.Broker
-	ctrlMu     sync.Mutex
-	controls   map[string]*execControl
-	mux        *http.ServeMux
+	executions     *storage.Store[model.Execution]
+	events         *sse.Broker
+	shutdownCtx    context.Context
+	shutdownCancel context.CancelFunc
+	ctrlMu         sync.Mutex
+	controls       map[string]*execControl
+	mux            *http.ServeMux
 }
 
 // New creates a new Doge orchestration server.
@@ -56,21 +61,61 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "doge"
+	}
+	sdCtx, sdCancel := context.WithCancel(context.Background())
+
 	s := &Server{
-		startedAt:  time.Now(),
-		archivio:   client.New(cfg.ArchivioURL),
-		vaporetto:  client.New(cfg.VaporettoURL),
-		campanile:  client.New(cfg.CampanileURL),
-		arsenale:   client.New(cfg.ArsenaleURL),
-		murano:     client.New(cfg.MuranoURL),
-		vedetta:    client.New(cfg.VedettaURL),
-		executions: execs,
-		events:     sse.NewBroker(),
-		controls:   make(map[string]*execControl),
-		mux:        http.NewServeMux(),
+		startedAt:      time.Now(),
+		instanceID:     host + "-" + httpx.NewID()[:8],
+		leaseTTL:       6 * time.Second,
+		archivio:       client.New(cfg.ArchivioURL),
+		vaporetto:      client.New(cfg.VaporettoURL),
+		campanile:      client.New(cfg.CampanileURL),
+		arsenale:       client.New(cfg.ArsenaleURL),
+		murano:         client.New(cfg.MuranoURL),
+		vedetta:        client.New(cfg.VedettaURL),
+		executions:     execs,
+		events:         sse.NewBroker(),
+		shutdownCtx:    sdCtx,
+		shutdownCancel: sdCancel,
+		controls:       make(map[string]*execControl),
+		mux:            http.NewServeMux(),
 	}
 	s.routes()
 	return s, nil
+}
+
+// InstanceID returns the unique identifier of this Doge worker instance.
+func (s *Server) InstanceID() string {
+	return s.instanceID
+}
+
+// SetLeaseTTL overrides the distributed execution lease TTL (used in tests).
+func (s *Server) SetLeaseTTL(d time.Duration) {
+	if d > 0 {
+		s.leaseTTL = d
+	}
+}
+
+// Shutdown gracefully evicts in-flight executions without marking them CANCELED so peer replicas can resume them.
+func (s *Server) Shutdown() {
+	s.shutdownCancel()
+	s.ctrlMu.Lock()
+	ids := make([]string, 0, len(s.controls))
+	ctrls := make([]*execControl, 0, len(s.controls))
+	for id, c := range s.controls {
+		ids = append(ids, id)
+		ctrls = append(ctrls, c)
+	}
+	s.ctrlMu.Unlock()
+
+	for i, c := range ctrls {
+		c.evict()
+		storage.ReleaseLease(context.Background(), "doge:exec:"+ids[i], s.instanceID)
+	}
 }
 
 // Handler returns the wrapped HTTP handler for Doge.
@@ -239,13 +284,14 @@ func (s *Server) startPipelineExecution(pipe model.Pipeline, trig model.Trigger,
 	}
 	s.saveExec(exec)
 
+	_, _ = storage.TryAcquireLease(context.Background(), "doge:exec:"+exec.ID, s.instanceID, s.leaseTTL)
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl := newExecControl(cancel)
 	s.ctrlMu.Lock()
 	s.controls[exec.ID] = ctrl
 	s.ctrlMu.Unlock()
 
-	go s.runExecution(ctx, exec.ID, ctrl)
+	go s.runExecution(ctx, exec.ID, ctrl, false)
 	return exec
 }
 
@@ -447,11 +493,15 @@ func (s *Server) handlePatchStage(w http.ResponseWriter, r *http.Request) {
 
 	// Locate stage by ID or RefID.
 	resolvedID := ""
+	reqUser := httpx.UserFromRequest(r)
 	for i := range ex.Stages {
 		if ex.Stages[i].ID == stageID || ex.Stages[i].RefID == stageID {
 			resolvedID = ex.Stages[i].ID
 			for k, v := range patch {
 				ex.Stages[i].Context[k] = v
+			}
+			if js, ok := patch["judgmentStatus"].(string); ok && js != "" {
+				ex.Stages[i].Context["lastModifiedBy"] = reqUser
 			}
 			break
 		}
@@ -473,7 +523,7 @@ func (s *Server) handlePatchStage(w http.ResponseWriter, r *http.Request) {
 			case ch <- judgmentDecision{
 				Status: js,
 				Input:  strVal(patch, "judgmentInput", ""),
-				User:   httpx.UserFromRequest(r),
+				User:   reqUser,
 			}:
 			default:
 			}
@@ -509,12 +559,13 @@ func (s *Server) handleRestartStage(w http.ResponseWriter, r *http.Request) {
 	ex.EndTime = 0
 	s.saveExec(ex)
 
+	_, _ = storage.TryAcquireLease(context.Background(), "doge:exec:"+execID, s.instanceID, s.leaseTTL)
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl := newExecControl(cancel)
 	s.ctrlMu.Lock()
 	s.controls[execID] = ctrl
 	s.ctrlMu.Unlock()
 
-	go s.runExecution(ctx, execID, ctrl)
+	go s.runExecution(ctx, execID, ctrl, true)
 	httpx.WriteJSON(w, http.StatusOK, ex)
 }

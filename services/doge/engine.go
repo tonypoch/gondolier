@@ -16,11 +16,13 @@ import (
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/metrics"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/storage"
 )
 
 type execControl struct {
 	cancel    context.CancelFunc
 	mu        sync.Mutex
+	evicted   bool
 	paused    bool
 	resumeCh  chan struct{}
 	judgments map[string]chan judgmentDecision
@@ -37,6 +39,19 @@ func newExecControl(cancel context.CancelFunc) *execControl {
 		cancel:    cancel,
 		judgments: make(map[string]chan judgmentDecision),
 	}
+}
+
+func (c *execControl) evict() {
+	c.mu.Lock()
+	c.evicted = true
+	c.mu.Unlock()
+	c.cancel()
+}
+
+func (c *execControl) isEvicted() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evicted
 }
 
 func (c *execControl) judgmentChan(stageID string) chan judgmentDecision {
@@ -68,21 +83,39 @@ func (c *execControl) waitIfPaused(ctx context.Context) error {
 }
 
 // runExecution runs a pipeline's DAG of stages to completion.
-func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execControl) {
+func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execControl, resumed bool) {
+	leaseKey := "doge:exec:" + execID
+	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer func() {
+		stopWatch()
 		s.ctrlMu.Lock()
 		delete(s.controls, execID)
 		s.ctrlMu.Unlock()
+		storage.ReleaseLease(context.Background(), leaseKey, s.instanceID)
 	}()
+
+	if s.shutdownCtx.Err() != nil {
+		ctrl.evict()
+		return
+	}
+	go s.watchAndRenewLease(watchCtx, execID, leaseKey, ctrl)
 
 	exec, ok := s.executions.Get(execID)
 	if !ok {
 		return
 	}
-	exec.Status = model.StatusRunning
-	exec.StartTime = model.NowMillis()
-	s.saveExec(exec)
-	s.emitCampanileEvent(exec, "doge:pipeline:starting")
+	if !resumed {
+		exec.Status = model.StatusRunning
+		exec.StartTime = model.NowMillis()
+		s.saveExec(exec)
+		s.emitCampanileEvent(exec, "doge:pipeline:starting")
+	} else if exec.Status != model.StatusPaused {
+		exec.Status = model.StatusRunning
+		if exec.StartTime == 0 {
+			exec.StartTime = model.NowMillis()
+		}
+		s.saveExec(exec)
+	}
 
 	// Execute DAG loop: continuously launch all stages whose requisiteStageRefIds have completed.
 	var (
@@ -223,6 +256,11 @@ func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execCont
 		}
 	}
 
+	// If this Doge replica was evicted/shut down mid-flight, leave state intact in storage for recovery.
+	if ctrl.isEvicted() {
+		return
+	}
+
 	// Finalize execution status.
 	final := getExec()
 	final.EndTime = model.NowMillis()
@@ -325,6 +363,9 @@ func (s *Server) executeStage(
 	})
 
 	outputs, finalStatus, err := s.runStageLogic(stageCtx, exec, stage.ID, stage.Type, evalCtxMap, ctrl, exprCtx)
+	if ctrl.isEvicted() {
+		return
+	}
 
 	// Handle failPipeline / continuePipeline semantics
 	if err != nil && finalStatus == "" {
@@ -400,6 +441,18 @@ func (s *Server) runStageLogic(
 		}
 
 	case "manualJudgment":
+		if js := strVal(cfg, "judgmentStatus", ""); js != "" {
+			user := strVal(cfg, "lastModifiedBy", "user")
+			out := map[string]any{
+				"judgmentStatus": js,
+				"judgmentInput":  strVal(cfg, "judgmentInput", ""),
+				"lastModifiedBy": user,
+			}
+			if strings.EqualFold(js, "continue") || strings.EqualFold(js, "approve") {
+				return out, model.StatusSucceeded, nil
+			}
+			return out, model.StatusStopped, fmt.Errorf("manual judgment stopped by %s", user)
+		}
 		ch := ctrl.judgmentChan(stageID)
 		select {
 		case <-ctx.Done():
@@ -915,6 +968,75 @@ func resetDownstream(stages []model.StageExecution, targetRefID string) {
 			stages[i].StartTime = 0
 			stages[i].EndTime = 0
 			stages[i].Error = ""
+			delete(stages[i].Context, "judgmentStatus")
+			delete(stages[i].Context, "judgmentInput")
+		}
+	}
+}
+
+func (s *Server) watchAndRenewLease(ctx context.Context, execID, leaseKey string, ctrl *execControl) {
+	renewEvery := s.leaseTTL / 3
+	if renewEvery < 40*time.Millisecond {
+		renewEvery = 40 * time.Millisecond
+	}
+	syncEvery := 200 * time.Millisecond
+	if renewEvery < syncEvery {
+		syncEvery = renewEvery
+	}
+
+	renewTicker := time.NewTicker(renewEvery)
+	syncTicker := time.NewTicker(syncEvery)
+	defer renewTicker.Stop()
+	defer syncTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.shutdownCtx.Done():
+			ctrl.evict()
+			return
+		case <-renewTicker.C:
+			ok, err := storage.TryAcquireLease(ctx, leaseKey, s.instanceID, s.leaseTTL)
+			if err == nil && !ok {
+				ctrl.evict()
+				return
+			}
+		case <-syncTicker.C:
+			cur, ok := s.executions.Get(execID)
+			if !ok {
+				ctrl.cancel()
+				return
+			}
+			if cur.Canceled {
+				ctrl.cancel()
+				return
+			}
+			ctrl.mu.Lock()
+			if cur.Status == model.StatusPaused && !ctrl.paused {
+				ctrl.paused = true
+				ctrl.resumeCh = make(chan struct{})
+			} else if cur.Status == model.StatusRunning && ctrl.paused {
+				ctrl.paused = false
+				close(ctrl.resumeCh)
+			}
+			ctrl.mu.Unlock()
+
+			for _, st := range cur.Stages {
+				if st.Type == "manualJudgment" && st.Status == model.StatusRunning {
+					if js := strVal(st.Context, "judgmentStatus", ""); js != "" {
+						ch := ctrl.judgmentChan(st.ID)
+						select {
+						case ch <- judgmentDecision{
+							Status: js,
+							Input:  strVal(st.Context, "judgmentInput", ""),
+							User:   strVal(st.Context, "lastModifiedBy", "user"),
+						}:
+						default:
+						}
+					}
+				}
+			}
 		}
 	}
 }

@@ -25,6 +25,7 @@ const (
 type Config struct {
 	Host                   string `json:"host"`
 	DataDir                string `json:"dataDir"`
+	PostgresURL            string `json:"postgresUrl,omitempty"`
 	ConsiglioEnabled       bool   `json:"consiglioEnabled"`
 	AuthEnabled            bool   `json:"authEnabled"`
 	AuthToken              string `json:"authToken,omitempty"`
@@ -99,6 +100,7 @@ func Default() Config {
 	cfg := Config{
 		Host:                   host,
 		DataDir:                envStr("GONDOLIER_DATA_DIR", "./data"),
+		PostgresURL:            envStr("GONDOLIER_POSTGRES_URL", ""),
 		ConsiglioEnabled:       envBool("GONDOLIER_CONSIGLIO_ENABLED", false),
 		AuthEnabled:            envBool("GONDOLIER_AUTH_ENABLED", false),
 		AuthToken:              envStr("GONDOLIER_AUTH_TOKEN", ""),

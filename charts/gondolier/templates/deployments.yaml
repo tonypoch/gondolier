@@ -31,6 +31,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ $full }}-env
+            {{- if or .Values.postgresql.enabled .Values.postgresql.externalUrl }}
+            - secretRef:
+                name: {{ $full }}-postgres
+            {{- end }}
             {{- if .Values.globalConfig.authEnabled }}
             - secretRef:
                 name: {{ $full }}-auth
@@ -100,6 +104,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ $full }}-env
+            {{- if or $root.Values.postgresql.enabled $root.Values.postgresql.externalUrl }}
+            - secretRef:
+                name: {{ $full }}-postgres
+            {{- end }}
             {{- if $root.Values.globalConfig.authEnabled }}
             - secretRef:
                 name: {{ $full }}-auth

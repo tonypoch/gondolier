@@ -14,7 +14,7 @@ Gondolier contains eleven microservices and one shared library (`fondamenta`). T
 | --- | --- | --- |
 | `piazza` | `7100` | Provides the visual pipeline builder, SSE live updates, and light/dark themes. |
 | `dogana` | `7101` | Routes API calls, streams SSE events, and verifies OIDC/OAuth2 tokens. |
-| `doge` | `7102` | Executes pipeline stages in parallel and evaluates pipeline expressions. |
+| `doge` | `7102` | Executes pipeline stages in parallel, evaluates pipeline expressions, and recovers interrupted runs. |
 | `vaporetto` | `7103` | Syncs live Kubernetes resources through the K8s API and manages server groups. |
 | `archivio` | `7104` | Stores applications, pipelines, projects, and revision history. |
 | `campanile` | `7105` | Processes events, runs cron schedules, and sends notifications. |
@@ -23,7 +23,10 @@ Gondolier contains eleven microservices and one shared library (`fondamenta`). T
 | `consiglio` | `7108` | Evaluates role permissions for applications and cloud accounts. |
 | `vedetta` | `7109` | Queries Prometheus metrics and runs the Mann-Whitney U canary test. |
 | `ancora` | `7110` | Compares desired environment specs with active infrastructure and fixes drift. |
-| `fondamenta` | — | Provides shared data models, storage, HTTP clients, and the pipeline expressions parser. |
+| `fondamenta` | — | Provides shared models, PostgreSQL and file storage, HTTP clients, and pipeline expressions. |
+
+### 1.3 Persistence and Crash Recovery
+Gondolier stores state in local JSON files by default. Set `GONDOLIER_POSTGRES_URL` to store all service data and revision history in PostgreSQL. Multiple Doge replicas coordinate active executions with distributed leases in PostgreSQL. If a Doge pod stops, another replica acquires the expired lease and resumes the pipeline.
 
 ---
 

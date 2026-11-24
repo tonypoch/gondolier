@@ -15,6 +15,7 @@ import (
 	"gondolier/fondamenta/client"
 	"gondolier/fondamenta/config"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/storage"
 	"gondolier/services/ancora"
 	"gondolier/services/archivio"
 	"gondolier/services/arsenale"
@@ -37,6 +38,13 @@ type runningService struct {
 func runAllServices(cfg config.Config, seedDemo bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if cfg.PostgresURL != "" {
+		if err := storage.InitPostgres(ctx, cfg.PostgresURL); err != nil {
+			return fmt.Errorf("postgres init: %w", err)
+		}
+		slog.Info("connected shared PostgreSQL storage backend")
+	}
 
 	f50, err := archivio.New(cfg.DataDir)
 	if err != nil {
@@ -133,6 +141,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 	go cd.StartSyncLoop(ctx, 3*time.Second)
 	go ig.StartPoller(ctx, time.Duration(cfg.DockerPollIntervalSec)*time.Second)
 	go ec.StartScheduler(ctx)
+	go or.StartRecoveryLoop(ctx, 1500*time.Millisecond)
 	go ke.StartReconciler(ctx)
 	go ga.StartRelay(ctx)
 
@@ -168,6 +177,13 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 func runSingleService(name string, cfg config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if cfg.PostgresURL != "" && name != "dogana" && name != "piazza" {
+		if err := storage.InitPostgres(ctx, cfg.PostgresURL); err != nil {
+			return fmt.Errorf("postgres init (%s): %w", name, err)
+		}
+		slog.Info("connected PostgreSQL storage backend", "service", name)
+	}
 
 	var (
 		port    int
@@ -244,6 +260,7 @@ func runSingleService(name string, cfg config.Config) error {
 		})
 		err = e
 		if e == nil {
+			go s.StartRecoveryLoop(ctx, 1500*time.Millisecond)
 			handler = s.Handler()
 		}
 	case "ancora":
