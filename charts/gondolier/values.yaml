@@ -26,6 +26,8 @@ rbac:
 
 # Shared Gondolier platform settings injected via ConfigMap / Secret
 globalConfig:
+  logFormat: "json"
+  logLevel: "info"
   consiglioEnabled: true
   authEnabled: false
   authToken: ""
@@ -253,6 +255,31 @@ podDisruptionBudget:
 
 networkPolicy:
   enabled: false
+
+# Observability: Prometheus Operator ServiceMonitor, alerting rules, and Grafana dashboard
+monitoring:
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    scrapeTimeout: 10s
+    insecureSkipVerify: false
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
+  grafanaDashboard:
+    enabled: false
+    labels: {}
+
+# Scheduled Archivio & PostgreSQL JSON backup CronJob
+backup:
+  enabled: false
+  schedule: "0 2 * * *"
+  retentionDays: 14
+  persistence:
+    enabled: true
+    storageClass: ""
+    size: 5Gi
 
 podSecurityContext:
   runAsNonRoot: true

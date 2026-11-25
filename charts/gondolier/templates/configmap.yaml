@@ -10,6 +10,8 @@ metadata:
     {{- include "gondolier.labels" . | nindent 4 }}
 data:
   GONDOLIER_HOST: "0.0.0.0"
+  GONDOLIER_LOG_FORMAT: {{ default "json" .Values.globalConfig.logFormat | quote }}
+  GONDOLIER_LOG_LEVEL: {{ default "info" .Values.globalConfig.logLevel | quote }}
   GONDOLIER_CONSIGLIO_ENABLED: {{ .Values.globalConfig.consiglioEnabled | quote }}
   GONDOLIER_AUTH_ENABLED: {{ .Values.globalConfig.authEnabled | quote }}
   GONDOLIER_TRUST_USER_HEADER: {{ default false .Values.globalConfig.trustUserHeader | quote }}

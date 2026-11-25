@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gondolier/fondamenta/tlsx"
+	"gondolier/fondamenta/trace"
 )
 
 // Client is a lightweight HTTP JSON client shared across Gondolier microservices.
@@ -63,6 +64,7 @@ func (c *Client) DoJSONWithHeaders(ctx context.Context, method, path string, in 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	trace.Inject(ctx, req.Header)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

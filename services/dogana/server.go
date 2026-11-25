@@ -308,6 +308,7 @@ func (s *Server) routes() {
 	s.handle("POST /projects", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, ProjectsBody: true}, s.handleSaveProject)
 
 	s.registerGitTemplateRoutes()
+	s.registerBackupRoutes()
 }
 
 func (s *Server) proxyJSON(w http.ResponseWriter, r *http.Request, cli *client.Client, method, path string) {

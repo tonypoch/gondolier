@@ -372,3 +372,45 @@ Doge records up to 500 timestamped log entries (`timestamp`, `level`, `message`,
 2. Click any stage node to open the stage details panel and view live-tailed stage logs with level filters and auto-scroll.
 3. Click **History** on any pipeline to compare two saved revisions in a unified or side-by-side JSON diff and restore an earlier revision.
 4. Click **Configure** and select the **Notifications** tab to edit channel rules and send test notifications.
+
+---
+
+## 8. Observability, Tracing, and Backup
+
+### 8.1 Structured Logging and W3C Trace Propagation
+All microservices emit structured logs through Go `log/slog` and propagate W3C `traceparent` and `tracestate` headers across every internal HTTP call.
+
+| Environment Variable | Default | Description |
+| --- | --- | --- |
+| `GONDOLIER_LOG_FORMAT` | `text` (`json` in Helm) | Log output format: `text` or `json`. |
+| `GONDOLIER_LOG_LEVEL` | `info` | Minimum log level: `debug`, `info`, `warn`, or `error`. |
+
+Each incoming request parses `Traceparent` (or starts a new root trace), creates a child span, returns `Traceparent` in the HTTP response, forwards `Traceparent` to downstream services, and attaches `trace_id`, `span_id`, and `parent_span_id` to context-aware log records.
+
+### 8.2 Kubernetes Monitoring (Prometheus Operator and Grafana)
+Enable the optional monitoring manifests in `charts/gondolier/values.yaml`:
+- `monitoring.serviceMonitor.enabled: true` creates a `ServiceMonitor` scraping `/metrics` across all Gondolier Services.
+- `monitoring.prometheusRule.enabled: true` installs alerting rules (`GondolierServiceDown`, `GondolierHighHTTP5xxRate`, `GondolierHighPipelineFailureRate`, `GondolierRegistryPollErrors`).
+- `monitoring.grafanaDashboard.enabled: true` creates a `ConfigMap` labeled `grafana_dashboard: "1"` with an overview dashboard (`gondolier-overview.json`).
+
+### 8.3 Backup and Restore (Archivio and PostgreSQL)
+Administrators can export and restore all Archivio collections through Dogana (`GET /backup/export` and `POST /backup/restore?mode=merge|replace&dryRun=true|false`) or dump and restore PostgreSQL tables directly with the CLI:
+
+1. Export Archivio metadata to a JSON file:
+   ```bash
+   ./bin/gondolier cli backup export archivio-backup.json
+   ```
+2. Validate a restore without mutating state:
+   ```bash
+   ./bin/gondolier cli backup restore archivio-backup.json --mode=replace --dry-run
+   ```
+3. Restore Archivio metadata:
+   ```bash
+   ./bin/gondolier cli backup restore archivio-backup.json --mode=merge
+   ```
+4. Export and restore PostgreSQL tables (`gondolier_kv` and `gondolier_kv_history`) when `GONDOLIER_POSTGRES_URL` is set:
+   ```bash
+   ./bin/gondolier cli backup pg-export pg-backup.json
+   ./bin/gondolier cli backup pg-restore pg-backup.json --replace
+   ```
+5. To run scheduled backups in Kubernetes, set `backup.enabled=true` in Helm values to deploy a `CronJob` and backup PVC.

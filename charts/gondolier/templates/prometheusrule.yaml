@@ -1,0 +1,53 @@
+{{- if and .Values.monitoring .Values.monitoring.prometheusRule .Values.monitoring.prometheusRule.enabled }}
+{{- $full := include "gondolier.fullname" . -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}-alerts
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+    {{- with .Values.monitoring.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: gondolier.rules
+      rules:
+        - alert: GondolierServiceDown
+          expr: gondolier_service_up == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Gondolier service {{ `{{ $labels.service }}` }} is down"
+            description: "Microservice {{ `{{ $labels.service }}` }} reported gondolier_service_up == 0 for more than 2 minutes."
+        - alert: GondolierHighHTTP5xxRate
+          expr: |
+            (
+              sum by (service) (rate(gondolier_http_requests_total{status=~"5.."}[5m]))
+              /
+              clamp_min(sum by (service) (rate(gondolier_http_requests_total[5m])), 1e-6)
+            ) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High HTTP 5xx rate on {{ `{{ $labels.service }}` }}"
+            description: "More than 5% of HTTP requests on {{ `{{ $labels.service }}` }} returned 5xx over the last 5 minutes."
+        - alert: GondolierHighPipelineFailureRate
+          expr: sum(increase(gondolier_doge_executions_total{status="TERMINAL"}[15m])) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Elevated Doge pipeline failures"
+            description: "At least 3 pipeline executions ended in TERMINAL status in the last 15 minutes."
+        - alert: GondolierRegistryPollErrors
+          expr: sum by (registry) (increase(gondolier_arsenale_registry_polls_total{status="error"}[10m])) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Arsenale registry poll errors for {{ `{{ $labels.registry }}` }}"
+            description: "Arsenale recorded 3 or more Docker Registry v2 polling errors in 10 minutes."
+{{- end }}

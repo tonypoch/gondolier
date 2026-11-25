@@ -149,6 +149,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /deliveries/{name}", s.handleDeleteDelivery)
 
 	s.registerGitTemplateRoutes()
+	s.registerBackupRoutes()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

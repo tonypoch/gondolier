@@ -1,0 +1,70 @@
+{{- if and .Values.monitoring .Values.monitoring.grafanaDashboard .Values.monitoring.grafanaDashboard.enabled }}
+{{- $full := include "gondolier.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-grafana-dashboard
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+    {{- with .Values.monitoring.grafanaDashboard.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+data:
+  gondolier-overview.json: |
+    {
+      "uid": "gondolier-overview",
+      "title": "Gondolier Continuous Delivery Overview",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "15s",
+      "tags": ["gondolier", "cd"],
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Services UP",
+          "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+          "targets": [
+            { "expr": "sum(gondolier_service_up)", "legendFormat": "UP" }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "HTTP Request Rate by Service",
+          "gridPos": { "x": 6, "y": 0, "w": 10, "h": 8 },
+          "targets": [
+            { "expr": "sum by (service) (rate(gondolier_http_requests_total[5m]))", "legendFormat": "{{ `{{service}}` }}" }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "timeseries",
+          "title": "HTTP 5xx Error Rate",
+          "gridPos": { "x": 16, "y": 0, "w": 8, "h": 8 },
+          "targets": [
+            { "expr": "sum by (service) (rate(gondolier_http_requests_total{status=~\"5..\"}[5m]))", "legendFormat": "{{ `{{service}}` }}" }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "timeseries",
+          "title": "Doge Pipeline Executions by Status",
+          "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+          "targets": [
+            { "expr": "sum by (status) (increase(gondolier_doge_executions_total[15m]))", "legendFormat": "{{ `{{status}}` }}" }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Vedetta Canary Runs",
+          "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+          "targets": [
+            { "expr": "sum by (status) (increase(gondolier_vedetta_runs_total[15m]))", "legendFormat": "{{ `{{status}}` }}" }
+          ]
+        }
+      ]
+    }
+{{- end }}

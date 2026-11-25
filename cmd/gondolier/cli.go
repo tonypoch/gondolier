@@ -12,9 +12,10 @@ import (
 	"gondolier/fondamenta/client"
 	"gondolier/fondamenta/config"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/postgres"
 )
 
-// runCLI provides a built-in `spin`-equivalent CLI client for Gondolier Dogana.
+// runCLI provides a built-in CLI client for Gondolier Dogana.
 func runCLI(cfg config.Config, args []string) error {
 	if len(args) == 0 {
 		printCLIUsage()
@@ -251,6 +252,9 @@ func runCLI(cfg config.Config, args []string) error {
 			return printJSON(out)
 		}
 
+	case "backup":
+		return runBackupCLI(ctx, c, cfg, args[1:])
+
 	case "delivery":
 		if len(args) >= 2 && args[1] == "reconcile" {
 			var out any
@@ -285,7 +289,114 @@ func printCLIUsage() {
   gondolier cli pipeline <list|save|execute|status|approve|cancel> ...
   gondolier cli template <list|save|plan> ...
   gondolier cli repo <list|sync> ...
+  gondolier cli backup <export|restore|pg-export|pg-restore> ...
   gondolier cli cluster list [app]
   gondolier cli canary
   gondolier cli delivery [reconcile]`)
+}
+
+func runBackupCLI(ctx context.Context, c *client.Client, cfg config.Config, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: gondolier cli backup <export [file]|restore <file> [--mode=merge|replace] [--dry-run]|pg-export [file]|pg-restore <file> [--replace]>")
+	}
+	switch args[0] {
+	case "export":
+		var out any
+		if err := c.DoJSON(ctx, http.MethodGet, "/backup/export", nil, &out); err != nil {
+			return err
+		}
+		if len(args) >= 2 && args[1] != "-" {
+			b, err := json.MarshalIndent(out, "", "  ")
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(args[1], b, 0o600)
+		}
+		return printJSON(out)
+
+	case "restore":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: gondolier cli backup restore <file> [--mode=merge|replace] [--dry-run]")
+		}
+		raw, err := os.ReadFile(args[1])
+		if err != nil {
+			return err
+		}
+		var payload any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return err
+		}
+		mode := "merge"
+		dryRun := false
+		for _, a := range args[2:] {
+			if strings.HasPrefix(a, "--mode=") {
+				mode = strings.TrimPrefix(a, "--mode=")
+			} else if a == "--dry-run" {
+				dryRun = true
+			}
+		}
+		path := fmt.Sprintf("/backup/restore?mode=%s&dryRun=%t", url.QueryEscape(mode), dryRun)
+		var out any
+		if err := c.DoJSON(ctx, http.MethodPost, path, payload, &out); err != nil {
+			return err
+		}
+		return printJSON(out)
+
+	case "pg-export":
+		if cfg.PostgresURL == "" {
+			return fmt.Errorf("GONDOLIER_POSTGRES_URL is not set")
+		}
+		pool, err := postgres.Connect(ctx, cfg.PostgresURL, 4)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		dump, err := pool.ExportBackup(ctx)
+		if err != nil {
+			return err
+		}
+		if len(args) >= 2 && args[1] != "-" {
+			b, err := json.MarshalIndent(dump, "", "  ")
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(args[1], b, 0o600)
+		}
+		return printJSON(dump)
+
+	case "pg-restore":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: gondolier cli backup pg-restore <file> [--replace]")
+		}
+		if cfg.PostgresURL == "" {
+			return fmt.Errorf("GONDOLIER_POSTGRES_URL is not set")
+		}
+		raw, err := os.ReadFile(args[1])
+		if err != nil {
+			return err
+		}
+		var dump postgres.BackupDump
+		if err := json.Unmarshal(raw, &dump); err != nil {
+			return err
+		}
+		replace := false
+		for _, a := range args[2:] {
+			if a == "--replace" {
+				replace = true
+			}
+		}
+		pool, err := postgres.Connect(ctx, cfg.PostgresURL, 4)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		stats, err := pool.RestoreBackup(ctx, dump, replace)
+		if err != nil {
+			return err
+		}
+		return printJSON(stats)
+
+	default:
+		return fmt.Errorf("unknown backup subcommand: %s", args[0])
+	}
 }

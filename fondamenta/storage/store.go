@@ -326,6 +326,53 @@ func (s *Store[T]) List() []T {
 	return out
 }
 
+// All returns isolated copies of all items keyed by their store key.
+func (s *Store[T]) All() map[string]T {
+	if s.usePG {
+		if pg := getPG(); pg != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			rows, err := pg.Query(ctx,
+				`SELECT item_key, payload::text FROM gondolier_kv WHERE namespace = $1::text ORDER BY item_key ASC`,
+				s.namespace,
+			)
+			if err != nil {
+				return map[string]T{}
+			}
+			out := make(map[string]T, len(rows))
+			for _, r := range rows {
+				if len(r) < 2 {
+					continue
+				}
+				var v T
+				if json.Unmarshal([]byte(r[1]), &v) == nil {
+					out[r[0]] = v
+				}
+			}
+			return out
+		}
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]T, len(s.items))
+	for k, v := range s.items {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+// Keys returns all keys in the store sorted lexicographically.
+func (s *Store[T]) Keys() []string {
+	all := s.All()
+	keys := make([]string, 0, len(all))
+	for k := range all {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // History returns isolated copies of the revision history for a key (newest first, matching Archivio).
 func (s *Store[T]) History(key string, limit int) []T {
 	if limit <= 0 {

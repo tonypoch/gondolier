@@ -1,0 +1,103 @@
+{{- if and .Values.backup .Values.backup.enabled }}
+{{- $full := include "gondolier.fullname" . -}}
+{{- $secretName := default (printf "%s-secrets" $full) .Values.secrets.existingSecret -}}
+{{- if .Values.backup.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-backups
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.backup.persistence.size | default "5Gi" }}
+  {{- if .Values.backup.persistence.storageClass }}
+  storageClassName: {{ .Values.backup.persistence.storageClass | quote }}
+  {{- end }}
+---
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $full }}-backup
+  labels:
+    {{- include "gondolier.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | default "0 2 * * *" | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            {{- include "gondolier.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          serviceAccountName: {{ include "gondolier.serviceAccountName" . }}
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  TS="$(date -u +%Y%m%dT%H%M%SZ)"
+                  gondolier cli backup export "/backups/archivio-${TS}.json"
+                  if [ -n "${GONDOLIER_POSTGRES_URL:-}" ]; then
+                    gondolier cli backup pg-export "/backups/postgres-${TS}.json"
+                  fi
+                  find /backups -type f -name '*.json' -mtime +{{ .Values.backup.retentionDays | default 14 }} -delete
+              envFrom:
+                - configMapRef:
+                    name: {{ $full }}-env
+                - secretRef:
+                    name: {{ $secretName }}
+                    optional: true
+                {{- if or .Values.postgresql.enabled .Values.postgresql.externalUrl }}
+                - secretRef:
+                    name: {{ $full }}-postgres
+                {{- end }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                {{- if .Values.tls.enabled }}
+                - name: tls-certs
+                  mountPath: /etc/gondolier/tls
+                  readOnly: true
+                {{- end }}
+          volumes:
+            - name: backups
+              {{- if .Values.backup.persistence.enabled }}
+              persistentVolumeClaim:
+                claimName: {{ $full }}-backups
+              {{- else }}
+              emptyDir: {}
+              {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: tls-certs
+              secret:
+                secretName: {{ default (printf "%s-tls" $full) .Values.tls.existingSecret }}
+            {{- end }}
+{{- end }}

@@ -8,6 +8,7 @@ import (
 
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/trace"
 )
 
 func (s *Server) registerGitTemplateRoutes() {
@@ -61,6 +62,7 @@ func (s *Server) handleRawWebhookProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	req.Header.Set(httpx.HeaderUser, httpx.UserFromRequest(r))
+	trace.Inject(r.Context(), req.Header)
 
 	resp, err := s.campanile.HTTPClient.Do(req)
 	if err != nil {

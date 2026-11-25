@@ -7,12 +7,13 @@ import (
 	"os"
 
 	"gondolier/fondamenta/config"
+	"gondolier/fondamenta/trace"
 )
 
 const version = "1.0.0"
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	trace.ConfigureLogging()
 
 	if len(os.Args) < 2 {
 		printUsage()

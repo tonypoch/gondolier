@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gondolier/fondamenta/metrics"
+	"gondolier/fondamenta/trace"
 )
 
 const (
@@ -120,11 +121,16 @@ func Wrap(serviceName string, h http.Handler) http.Handler {
 		}
 		w.Header().Set(HeaderRequestID, reqID)
 
+		tc := trace.StartFromRequest(r)
+		r = r.WithContext(trace.WithContext(r.Context(), tc))
+		w.Header().Set(trace.HeaderTraceparent, tc.String())
+
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
 			if rec := recover(); rec != nil {
-				slog.Error("panic recovered",
+				slog.ErrorContext(r.Context(), "panic recovered",
 					"service", serviceName,
+					"request_id", reqID,
 					"method", r.Method,
 					"path", r.URL.Path,
 					"panic", rec,
@@ -158,8 +164,9 @@ func Wrap(serviceName string, h http.Handler) http.Handler {
 		)
 
 		if r.URL.Path != "/health" {
-			slog.Debug("http request",
+			slog.DebugContext(r.Context(), "http request",
 				"service", serviceName,
+				"request_id", reqID,
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", rw.status,
