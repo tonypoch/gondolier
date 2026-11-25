@@ -183,6 +183,7 @@ func TestEmailNotifierFakeSMTP(t *testing.T) {
 }
 
 func TestTelegramNotifierAndEscaping(t *testing.T) {
+	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	var (
 		mu       sync.Mutex
 		gotPath  string
@@ -256,6 +257,7 @@ func TestTelegramNotifierAndEscaping(t *testing.T) {
 }
 
 func TestTeamsNotifierAdaptiveCardAndSecretRef(t *testing.T) {
+	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	var (
 		mu      sync.Mutex
 		payload map[string]any
@@ -339,6 +341,7 @@ func TestTeamsNotifierAdaptiveCardAndSecretRef(t *testing.T) {
 }
 
 func TestNotificationRetryAndWhenFiltering(t *testing.T) {
+	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	var attempts atomic.Int32
 	flakySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := attempts.Add(1)
@@ -410,6 +413,7 @@ func TestNotificationRetryAndWhenFiltering(t *testing.T) {
 }
 
 func TestNotificationTestEndpoint(t *testing.T) {
+	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	var hit atomic.Int32
 	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hit.Add(1)

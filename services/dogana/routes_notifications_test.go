@@ -49,6 +49,7 @@ func TestNotificationLogAndHistoryRoutes(t *testing.T) {
 	defer archivioSrv.Close()
 
 	cfg := config.Default()
+	cfg.ConsiglioEnabled = false
 	cfg.CampanileURL = campanileSrv.URL
 	cfg.DogeURL = dogeSrv.URL
 	cfg.ArchivioURL = archivioSrv.URL

@@ -16,6 +16,7 @@ import (
 	"gondolier/fondamenta/client"
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/netguard"
 	"gondolier/fondamenta/storage"
 )
 
@@ -66,7 +67,7 @@ func New(dataDir, archivioURL, dogeURL string) (*Server, error) {
 	}
 
 	notifCfg := LoadNotificationConfigFromEnv()
-	httpCli := &http.Client{Timeout: 10 * time.Second}
+	httpCli := netguard.NewClientFromEnv(notifCfg.TelegramBaseURL)
 	s := &Server{
 		startedAt:     time.Now(),
 		archivio:      client.New(archivioURL),

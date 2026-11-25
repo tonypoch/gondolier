@@ -2,6 +2,7 @@ package archivio
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/netguard"
 	"gondolier/fondamenta/storage"
 )
 
@@ -82,8 +84,12 @@ func New(dataDir string) (*Server, error) {
 		deliveries:        deliveries,
 		pipelineTemplates: pipelineTemplates,
 		pipelineRepos:     pipelineRepos,
-		httpClient:        &http.Client{Timeout: 15 * time.Second},
-		mux:               http.NewServeMux(),
+		httpClient: netguard.NewClientFromEnv(
+			os.Getenv("GONDOLIER_GITHUB_API_URL"),
+			os.Getenv("GONDOLIER_GITLAB_API_URL"),
+			os.Getenv("GONDOLIER_BITBUCKET_API_URL"),
+		),
+		mux: http.NewServeMux(),
 	}
 	s.routes()
 	return s, nil

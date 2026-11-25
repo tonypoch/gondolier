@@ -14,6 +14,7 @@ import (
 )
 
 func TestPipelineAsCodeGitHubSyncAndManagedConflict(t *testing.T) {
+	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	t.Setenv("TEST_GH_TOKEN", "ghp_test_token")
 
 	var mu sync.Mutex
@@ -122,6 +123,7 @@ func TestPipelineAsCodeGitHubSyncAndManagedConflict(t *testing.T) {
 }
 
 func TestPipelineAsCodeGitLabSync(t *testing.T) {
+	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
 	t.Setenv("TEST_GL_TOKEN", "glpat-xyz")
 
 	fakeGL := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
