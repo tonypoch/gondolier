@@ -165,11 +165,12 @@ func (s *Server) handleOrchestrate(w http.ResponseWriter, r *http.Request) {
 		Pipeline *model.Pipeline `json:"pipeline"`
 		Trigger  *model.Trigger  `json:"trigger"`
 		// Also support direct pipeline payload fields at root level:
-		ID            string               `json:"id"`
-		Name          string               `json:"name"`
-		Application   string               `json:"application"`
-		Stages        []model.StageConfig  `json:"stages"`
-		Notifications []model.Notification `json:"notifications"`
+		ID                string               `json:"id"`
+		Name              string               `json:"name"`
+		Application       string               `json:"application"`
+		Stages            []model.StageConfig  `json:"stages"`
+		Notifications     []model.Notification `json:"notifications"`
+		RollbackOnFailure bool                 `json:"rollbackOnFailure"`
 	}
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid orchestration payload: "+err.Error())
@@ -181,11 +182,12 @@ func (s *Server) handleOrchestrate(w http.ResponseWriter, r *http.Request) {
 		pipe = *body.Pipeline
 	} else {
 		pipe = model.Pipeline{
-			ID:            body.ID,
-			Name:          body.Name,
-			Application:   body.Application,
-			Stages:        body.Stages,
-			Notifications: body.Notifications,
+			ID:                body.ID,
+			Name:              body.Name,
+			Application:       body.Application,
+			Stages:            body.Stages,
+			Notifications:     body.Notifications,
+			RollbackOnFailure: body.RollbackOnFailure,
 		}
 	}
 	if pipe.Application == "" {
@@ -268,6 +270,11 @@ func (s *Server) startPipelineExecution(pipe model.Pipeline, trig model.Trigger,
 		})
 	}
 
+	execCtx := map[string]any{}
+	if pipe.RollbackOnFailure {
+		execCtx["rollbackOnFailure"] = true
+	}
+
 	exec := model.Execution{
 		ID:               httpx.NewID(),
 		Type:             "PIPELINE",
@@ -279,7 +286,7 @@ func (s *Server) startPipelineExecution(pipe model.Pipeline, trig model.Trigger,
 		Trigger:          trig,
 		Notifications:    pipe.Notifications,
 		Stages:           stages,
-		Context:          map[string]any{},
+		Context:          execCtx,
 		Authentication:   &model.AuthContext{User: user},
 	}
 	s.saveExec(exec)

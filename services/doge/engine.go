@@ -164,6 +164,9 @@ func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execCont
 		activeCount := 0
 
 		for idx, st := range cur.Stages {
+			if st.SyntheticStageOwner != "" {
+				continue
+			}
 			if st.Status.IsComplete() {
 				continue
 			}
@@ -261,6 +264,17 @@ func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execCont
 		return
 	}
 
+	// Run automatic rollback if any stage failed and deployments opted into rollback.
+	preFinal := getExec()
+	rolledBack := false
+	rollbackReason := ""
+	if !preFinal.Canceled && ctx.Err() == nil {
+		rolledBack, rollbackReason = s.runAutomaticRollback(ctx, execID, ctrl)
+		if ctrl.isEvicted() {
+			return
+		}
+	}
+
 	// Finalize execution status.
 	final := getExec()
 	final.EndTime = model.NowMillis()
@@ -272,6 +286,10 @@ func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execCont
 				final.Stages[i].EndTime = final.EndTime
 			}
 		}
+	} else if rolledBack {
+		final.Status = model.StatusTerminal
+		final.RolledBack = true
+		final.RollbackReason = rollbackReason
 	} else {
 		final.Status = model.StatusSucceeded
 		for _, st := range final.Stages {
@@ -415,6 +433,11 @@ func (s *Server) executeStage(
 			s.saveExec(cur)
 		}
 	}
+
+	// Persist deployment metadata and rollback targets into execution context.
+	if (stage.Type == "deploy" || stage.Type == "createServerGroup" || stage.Type == "deployManifest") && len(outputs) > 0 {
+		s.recordDeploymentsInExecution(execID, stage, evalCtxMap, outputs)
+	}
 }
 
 func (s *Server) runStageLogic(
@@ -526,10 +549,13 @@ func (s *Server) runStageLogic(
 		return s.runBakeManifestStage(ctx, cfg)
 
 	case "deploy", "createServerGroup":
-		return s.runVaporettoOp(ctx, exec, "createServerGroup", cfg)
+		return s.runDeployStage(ctx, exec, stageID, cfg, ctrl)
 
 	case "deployManifest":
-		return s.runVaporettoOp(ctx, exec, "deployManifest", cfg)
+		return s.runDeployManifestStage(ctx, exec, cfg)
+
+	case "undoRolloutManifest":
+		return s.runVaporettoOp(ctx, exec, "undoRolloutManifest", cfg)
 
 	case "scaleManifest":
 		return s.runVaporettoOp(ctx, exec, "scaleManifest", cfg)
@@ -850,12 +876,18 @@ func buildExprContext(exec model.Execution) map[string]any {
 
 	ctx := map[string]any{
 		"execution": map[string]any{
-			"id":          exec.ID,
-			"application": exec.Application,
-			"name":        exec.Name,
-			"status":      string(exec.Status),
+			"id":             exec.ID,
+			"application":    exec.Application,
+			"name":           exec.Name,
+			"status":         string(exec.Status),
+			"rolledBack":     exec.RolledBack,
+			"rollbackReason": exec.RollbackReason,
 		},
-		"parameters": params,
+		"deployedServerGroups": []any{},
+		"previousVersion":      "",
+		"previousServerGroup":  "",
+		"deployedVersion":      "",
+		"parameters":           params,
 		"trigger": map[string]any{
 			"type":       exec.Trigger.Type,
 			"user":       exec.Trigger.User,
@@ -895,6 +927,8 @@ func (s *Server) emitCampanileEvent(exec model.Execution, eventType string) {
 				"application":      exec.Application,
 				"name":             exec.Name,
 				"status":           string(exec.Status),
+				"rolledBack":       exec.RolledBack,
+				"rollbackReason":   exec.RollbackReason,
 				"notifications":    exec.Notifications,
 			},
 		}, nil)
@@ -1023,7 +1057,7 @@ func (s *Server) watchAndRenewLease(ctx context.Context, execID, leaseKey string
 			ctrl.mu.Unlock()
 
 			for _, st := range cur.Stages {
-				if st.Type == "manualJudgment" && st.Status == model.StatusRunning {
+				if (st.Type == "manualJudgment" || st.Type == "deploy" || st.Type == "createServerGroup") && st.Status == model.StatusRunning {
 					if js := strVal(st.Context, "judgmentStatus", ""); js != "" {
 						ch := ctrl.judgmentChan(st.ID)
 						select {
