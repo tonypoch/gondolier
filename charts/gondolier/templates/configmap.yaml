@@ -1,5 +1,7 @@
 {{- $full := include "gondolier.fullname" . -}}
 {{- $isMono := eq .Values.mode "monolith" -}}
+{{- $scheme := "http" -}}
+{{- if .Values.tls.enabled }}{{- $scheme = "https" -}}{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,6 +12,26 @@ data:
   GONDOLIER_HOST: "0.0.0.0"
   GONDOLIER_CONSIGLIO_ENABLED: {{ .Values.globalConfig.consiglioEnabled | quote }}
   GONDOLIER_AUTH_ENABLED: {{ .Values.globalConfig.authEnabled | quote }}
+  GONDOLIER_TRUST_USER_HEADER: {{ default false .Values.globalConfig.trustUserHeader | quote }}
+  {{- if .Values.globalConfig.anonymousRole }}
+  GONDOLIER_ANONYMOUS_ROLE: {{ .Values.globalConfig.anonymousRole | quote }}
+  {{- end }}
+  GONDOLIER_AUDIT_RETENTION_DAYS: {{ default 30 .Values.globalConfig.auditRetentionDays | quote }}
+  {{- if .Values.globalConfig.corsAllowedOrigins }}
+  GONDOLIER_CORS_ALLOWED_ORIGINS: {{ .Values.globalConfig.corsAllowedOrigins | quote }}
+  {{- end }}
+  {{- if .Values.globalConfig.egressAllowCidrs }}
+  GONDOLIER_EGRESS_ALLOW_CIDRS: {{ .Values.globalConfig.egressAllowCidrs | quote }}
+  {{- end }}
+  {{- if .Values.globalConfig.egressAllowHosts }}
+  GONDOLIER_EGRESS_ALLOW_HOSTS: {{ .Values.globalConfig.egressAllowHosts | quote }}
+  {{- end }}
+  {{- if .Values.tls.enabled }}
+  GONDOLIER_TLS_CERT_FILE: "/etc/gondolier/tls/tls.crt"
+  GONDOLIER_TLS_KEY_FILE: "/etc/gondolier/tls/tls.key"
+  GONDOLIER_TLS_CA_FILE: "/etc/gondolier/tls/ca.crt"
+  GONDOLIER_TLS_CLIENT_AUTH: {{ default "require" .Values.tls.clientAuth | quote }}
+  {{- end }}
   GONDOLIER_ANCORA_INTERVAL_MS: {{ .Values.globalConfig.ancoraIntervalMs | quote }}
   GONDOLIER_OIDC_ENABLED: {{ .Values.oidc.enabled | quote }}
   GONDOLIER_OIDC_PROVIDER_TYPE: {{ .Values.oidc.providerType | quote }}
@@ -28,27 +50,27 @@ data:
   GONDOLIER_PROMETHEUS_URL: {{ printf "http://%s-prometheus:%v" $full .Values.prometheus.port | quote }}
   {{- end }}
   {{- if $isMono }}
-  GONDOLIER_ARCHIVIO_URL: "http://127.0.0.1:{{ .Values.services.archivio.port }}"
-  GONDOLIER_VAPORETTO_URL: "http://127.0.0.1:{{ .Values.services.vaporetto.port }}"
-  GONDOLIER_DOGE_URL: "http://127.0.0.1:{{ .Values.services.doge.port }}"
-  GONDOLIER_DOGANA_URL: "http://127.0.0.1:{{ .Values.services.dogana.port }}"
-  GONDOLIER_CAMPANILE_URL: "http://127.0.0.1:{{ .Values.services.campanile.port }}"
-  GONDOLIER_ARSENALE_URL: "http://127.0.0.1:{{ .Values.services.arsenale.port }}"
-  GONDOLIER_MURANO_URL: "http://127.0.0.1:{{ .Values.services.murano.port }}"
-  GONDOLIER_CONSIGLIO_URL: "http://127.0.0.1:{{ .Values.services.consiglio.port }}"
-  GONDOLIER_VEDETTA_URL: "http://127.0.0.1:{{ .Values.services.vedetta.port }}"
-  GONDOLIER_ANCORA_URL: "http://127.0.0.1:{{ .Values.services.ancora.port }}"
-  GONDOLIER_PIAZZA_URL: "http://127.0.0.1:{{ .Values.services.piazza.port }}"
+  GONDOLIER_ARCHIVIO_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.archivio.port }}"
+  GONDOLIER_VAPORETTO_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.vaporetto.port }}"
+  GONDOLIER_DOGE_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.doge.port }}"
+  GONDOLIER_DOGANA_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.dogana.port }}"
+  GONDOLIER_CAMPANILE_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.campanile.port }}"
+  GONDOLIER_ARSENALE_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.arsenale.port }}"
+  GONDOLIER_MURANO_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.murano.port }}"
+  GONDOLIER_CONSIGLIO_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.consiglio.port }}"
+  GONDOLIER_VEDETTA_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.vedetta.port }}"
+  GONDOLIER_ANCORA_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.ancora.port }}"
+  GONDOLIER_PIAZZA_URL: "{{ $scheme }}://127.0.0.1:{{ .Values.services.piazza.port }}"
   {{- else }}
-  GONDOLIER_ARCHIVIO_URL: {{ printf "http://%s-archivio:%v" $full .Values.services.archivio.port | quote }}
-  GONDOLIER_VAPORETTO_URL: {{ printf "http://%s-vaporetto:%v" $full .Values.services.vaporetto.port | quote }}
-  GONDOLIER_DOGE_URL: {{ printf "http://%s-doge:%v" $full .Values.services.doge.port | quote }}
-  GONDOLIER_DOGANA_URL: {{ printf "http://%s-dogana:%v" $full .Values.services.dogana.port | quote }}
-  GONDOLIER_CAMPANILE_URL: {{ printf "http://%s-campanile:%v" $full .Values.services.campanile.port | quote }}
-  GONDOLIER_ARSENALE_URL: {{ printf "http://%s-arsenale:%v" $full .Values.services.arsenale.port | quote }}
-  GONDOLIER_MURANO_URL: {{ printf "http://%s-murano:%v" $full .Values.services.murano.port | quote }}
-  GONDOLIER_CONSIGLIO_URL: {{ printf "http://%s-consiglio:%v" $full .Values.services.consiglio.port | quote }}
-  GONDOLIER_VEDETTA_URL: {{ printf "http://%s-vedetta:%v" $full .Values.services.vedetta.port | quote }}
-  GONDOLIER_ANCORA_URL: {{ printf "http://%s-ancora:%v" $full .Values.services.ancora.port | quote }}
-  GONDOLIER_PIAZZA_URL: {{ printf "http://%s-piazza:%v" $full .Values.services.piazza.port | quote }}
+  GONDOLIER_ARCHIVIO_URL: {{ printf "%s://%s-archivio:%v" $scheme $full .Values.services.archivio.port | quote }}
+  GONDOLIER_VAPORETTO_URL: {{ printf "%s://%s-vaporetto:%v" $scheme $full .Values.services.vaporetto.port | quote }}
+  GONDOLIER_DOGE_URL: {{ printf "%s://%s-doge:%v" $scheme $full .Values.services.doge.port | quote }}
+  GONDOLIER_DOGANA_URL: {{ printf "%s://%s-dogana:%v" $scheme $full .Values.services.dogana.port | quote }}
+  GONDOLIER_CAMPANILE_URL: {{ printf "%s://%s-campanile:%v" $scheme $full .Values.services.campanile.port | quote }}
+  GONDOLIER_ARSENALE_URL: {{ printf "%s://%s-arsenale:%v" $scheme $full .Values.services.arsenale.port | quote }}
+  GONDOLIER_MURANO_URL: {{ printf "%s://%s-murano:%v" $scheme $full .Values.services.murano.port | quote }}
+  GONDOLIER_CONSIGLIO_URL: {{ printf "%s://%s-consiglio:%v" $scheme $full .Values.services.consiglio.port | quote }}
+  GONDOLIER_VEDETTA_URL: {{ printf "%s://%s-vedetta:%v" $scheme $full .Values.services.vedetta.port | quote }}
+  GONDOLIER_ANCORA_URL: {{ printf "%s://%s-ancora:%v" $scheme $full .Values.services.ancora.port | quote }}
+  GONDOLIER_PIAZZA_URL: {{ printf "%s://%s-piazza:%v" $scheme $full .Values.services.piazza.port | quote }}
   {{- end }}

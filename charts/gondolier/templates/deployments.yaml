@@ -2,6 +2,10 @@
 {{- $full := include "gondolier.fullname" . -}}
 {{- $sa := include "gondolier.serviceAccountName" . -}}
 {{- $img := include "gondolier.image" . -}}
+{{- $secretName := default (printf "%s-secrets" $full) .Values.secrets.existingSecret -}}
+{{- $tlsSecretName := default (printf "%s-tls" $full) .Values.tls.existingSecret -}}
+{{- $probeScheme := "HTTP" -}}
+{{- if .Values.tls.enabled }}{{- $probeScheme = "HTTPS" -}}{{- end -}}
 {{- if eq .Values.mode "monolith" }}
 apiVersion: apps/v1
 kind: Deployment
@@ -23,21 +27,33 @@ spec:
         app.kubernetes.io/component: monolith
     spec:
       serviceAccountName: {{ $sa }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: gondolier
           image: {{ $img | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["serve", "--host", "0.0.0.0", "--data-dir", "/var/lib/gondolier"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           envFrom:
             - configMapRef:
                 name: {{ $full }}-env
+            - secretRef:
+                name: {{ $secretName }}
+                optional: true
             {{- if or .Values.postgresql.enabled .Values.postgresql.externalUrl }}
             - secretRef:
                 name: {{ $full }}-postgres
-            {{- end }}
-            {{- if .Values.globalConfig.authEnabled }}
-            - secretRef:
-                name: {{ $full }}-auth
             {{- end }}
           ports:
             {{- range $svcName, $svc := .Values.services }}
@@ -50,17 +66,26 @@ spec:
             httpGet:
               path: /health
               port: {{ .Values.services.dogana.port }}
+              scheme: {{ $probeScheme }}
             initialDelaySeconds: 5
             periodSeconds: 10
           readinessProbe:
             httpGet:
               path: /health
               port: {{ .Values.services.dogana.port }}
+              scheme: {{ $probeScheme }}
             initialDelaySeconds: 3
             periodSeconds: 5
           volumeMounts:
             - name: data
               mountPath: /var/lib/gondolier
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/gondolier/tls
+              readOnly: true
+            {{- end }}
       volumes:
         - name: data
           {{- if .Values.persistence.enabled }}
@@ -69,6 +94,13 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ $tlsSecretName }}
+        {{- end }}
 {{- else }}
 {{- range $svcName, $svc := .Values.services }}
 {{- if $svc.enabled }}
@@ -93,24 +125,36 @@ spec:
         app.kubernetes.io/component: {{ $svcName }}
     spec:
       serviceAccountName: {{ $sa }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: {{ $svcName }}
           image: {{ $img | quote }}
           imagePullPolicy: {{ $root.Values.image.pullPolicy }}
           args: ["service", {{ $svcName | quote }}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: GONDOLIER_DATA_DIR
               value: "/var/lib/gondolier"
           envFrom:
             - configMapRef:
                 name: {{ $full }}-env
+            - secretRef:
+                name: {{ $secretName }}
+                optional: true
             {{- if or $root.Values.postgresql.enabled $root.Values.postgresql.externalUrl }}
             - secretRef:
                 name: {{ $full }}-postgres
-            {{- end }}
-            {{- if $root.Values.globalConfig.authEnabled }}
-            - secretRef:
-                name: {{ $full }}-auth
             {{- end }}
           ports:
             - name: http
@@ -120,12 +164,14 @@ spec:
             httpGet:
               path: /health
               port: http
+              scheme: {{ $probeScheme }}
             initialDelaySeconds: 5
             periodSeconds: 10
           readinessProbe:
             httpGet:
               path: /health
               port: http
+              scheme: {{ $probeScheme }}
             initialDelaySeconds: 3
             periodSeconds: 5
           {{- if $svc.resources }}
@@ -135,6 +181,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/gondolier
+            - name: tmp
+              mountPath: /tmp
+            {{- if $root.Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/gondolier/tls
+              readOnly: true
+            {{- end }}
       volumes:
         - name: data
           {{- if and $root.Values.persistence.enabled $svc.stateful }}
@@ -143,6 +196,13 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- if $root.Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ $tlsSecretName }}
+        {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

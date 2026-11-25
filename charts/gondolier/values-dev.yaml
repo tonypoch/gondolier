@@ -1,5 +1,9 @@
 # Dev / Local KinD overlay
 mode: distributed
+globalConfig:
+  consiglioEnabled: true
+  anonymousRole: "admin"
+  trustUserHeader: true
 persistence:
   enabled: false
 seedDemo:
