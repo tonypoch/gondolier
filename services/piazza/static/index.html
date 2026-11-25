@@ -461,6 +461,9 @@
     <button class="nav-item" data-view="delivery" onclick="switchView('delivery')">
       <span>Environments</span><span class="nav-count">Ancora</span>
     </button>
+    <button class="nav-item" data-view="templates" onclick="switchView('templates')">
+      <span>Templates &amp; GitOps</span><span class="nav-count" id="cnt-templates">0</span>
+    </button>
     <button class="nav-item" data-view="tasks" onclick="switchView('tasks')">
       <span>Tasks &amp; Events</span><span class="nav-count" id="cnt-events">0</span>
     </button>
@@ -511,6 +514,12 @@
                 <label class="muted" style="font-size:11px; font-weight:700;">DESCRIPTION</label>
                 <input id="pbDesc" placeholder="Pipeline description..." oninput="draftPipe.description=this.value">
               </div>
+              <div style="display:flex; align-items:flex-end; padding-bottom:4px;">
+                <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+                  <input type="checkbox" id="pbRollbackOnFailure" style="width:auto;" onchange="draftPipe.rollbackOnFailure=this.checked">
+                  <span>Auto-Rollback on Failure</span>
+                </label>
+              </div>
             </div>
 
             <!-- Automated Triggers Section -->
@@ -519,8 +528,9 @@
                 <strong style="font-size:11px; text-transform:uppercase; color:var(--gdl-muted);">Automated Triggers</strong>
                 <div class="row">
                   <select id="newTrigType" style="width:auto; padding:3px 6px; font-size:12px;">
+                    <option value="git">Git Webhook (GitHub / GitLab / Bitbucket)</option>
                     <option value="docker">Docker Registry Push</option>
-                    <option value="webhook">Git / Webhook</option>
+                    <option value="webhook">Generic Webhook</option>
                     <option value="jenkins">CI Build (Arsenale)</option>
                     <option value="cron">Cron Schedule</option>
                   </select>
@@ -528,6 +538,15 @@
                 </div>
               </div>
               <div id="pbTriggersList"></div>
+            </div>
+
+            <!-- Expected Artifacts Section -->
+            <div style="border:1px solid var(--gdl-border); border-radius:3px; padding:10px; margin-bottom:12px; background:var(--gdl-surface-alt);">
+              <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+                <strong style="font-size:11px; text-transform:uppercase; color:var(--gdl-muted);">Expected Artifacts</strong>
+                <button class="btn btn-default btn-xs" id="addExpectedArtifactBtn" onclick="addExpectedArtifact()">+ Add Expected Artifact</button>
+              </div>
+              <div id="pbExpectedArtifactsList"></div>
             </div>
 
             <!-- Stage DAG Canvas -->
@@ -541,6 +560,8 @@
                     <option value="bakeManifest">Bake K8s Manifest (Helm / Kustomize)</option>
                     <option value="deployManifest">Deploy K8s Manifest</option>
                     <option value="scaleManifest">Scale K8s Manifest</option>
+                    <option value="undoRolloutManifest">Undo Rollout Manifest (Rollback)</option>
+                    <option value="rollbackCluster">Rollback Server Group Cluster</option>
                     <option value="manualJudgment">Manual Judgment Approval</option>
                     <option value="vedettaCanary">Vedetta Canary Analysis</option>
                     <option value="checkPreconditions">Check Preconditions (pipeline expressions)</option>
@@ -728,7 +749,63 @@
       </div>
     </section>
 
-    <!-- 7. CONFIG & MICROSERVICES MESH -->
+    <!-- 7. TEMPLATES & PIPELINE-AS-CODE REPOSITORIES -->
+    <section id="view-templates" class="pane-pad hidden">
+      <div class="gdl-panel" id="gdlTemplatesPanel">
+        <div class="gdl-panel-header">
+          <span>Versioned Pipeline Templates (Archivio)</span>
+          <div class="row">
+            <button class="btn btn-default btn-xs" onclick="refreshTemplatesAndRepos()">↻ Reload</button>
+          </div>
+        </div>
+        <div class="gdl-panel-body">
+          <div class="row" style="align-items:flex-start; gap:16px;">
+            <div style="flex:1; min-width:280px;">
+              <strong style="font-size:12px;">Saved Templates</strong>
+              <table style="margin-top:6px;">
+                <thead><tr><th>ID</th><th>Version</th><th>Variables</th><th>Stages</th></tr></thead>
+                <tbody id="gdlTemplatesTable"></tbody>
+              </table>
+            </div>
+            <div style="flex:1; min-width:300px;">
+              <strong style="font-size:12px;">Create Template / Preview Plan</strong>
+              <textarea id="gdlTemplateJson" style="min-height:130px; margin-top:6px;" placeholder='{"id":"k8s-svc","version":"v1","variables":[{"name":"namespace","type":"string","required":true}],"stages":[]}'></textarea>
+              <div class="row" style="margin-top:8px;">
+                <button class="btn btn-xs" onclick="savePipelineTemplate()">Save Template</button>
+                <button class="btn btn-default btn-xs" id="gdlPlanTemplateBtn" onclick="planPipelineTemplate()">Preview Plan</button>
+              </div>
+              <pre id="gdlTemplatePlanOut" class="hidden" style="margin-top:8px; max-height:200px; overflow:auto;"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gdl-panel" id="gdlReposPanel">
+        <div class="gdl-panel-header">
+          <span>Pipeline-as-Code Repositories</span>
+        </div>
+        <div class="gdl-panel-body">
+          <div class="row" style="margin-bottom:10px;">
+            <select id="gdlRepoProvider" style="width:auto;">
+              <option value="github">GitHub</option>
+              <option value="gitlab">GitLab</option>
+              <option value="bitbucket">Bitbucket</option>
+            </select>
+            <input id="gdlRepoSlug" placeholder="org/repo" style="max-width:180px;">
+            <input id="gdlRepoBranch" placeholder="Branch (main)" value="main" style="max-width:120px;">
+            <input id="gdlRepoPath" placeholder="Path (.gondolier/pipelines/)" value=".gondolier/pipelines/" style="max-width:190px;">
+            <input id="gdlRepoTokenRef" placeholder="Token Env (optional)" style="max-width:160px;">
+            <button class="btn btn-xs" onclick="savePipelineRepo()">+ Register Repo</button>
+          </div>
+          <table>
+            <thead><tr><th>Application</th><th>Provider</th><th>Slug</th><th>Branch / Path</th><th>Last Commit</th><th>Actions</th></tr></thead>
+            <tbody id="gdlReposTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. CONFIG, MICROSERVICES MESH & AUDIT LOG -->
     <section id="view-config" class="pane-pad hidden">
       <div class="kpi-grid">
         <div class="kpi-box"><div class="muted">Applications</div><div class="kpi-num" id="kpi-apps">0</div></div>
@@ -741,6 +818,20 @@
         <table>
           <thead><tr><th>Service</th><th>Endpoint</th><th>Status</th><th>Role</th></tr></thead>
           <tbody id="servicesTable"></tbody>
+        </table>
+      </div>
+      <div class="gdl-panel" id="gdlAuditPanel">
+        <div class="gdl-panel-header">
+          <span>Security Audit Log (Dogana · Admin)</span>
+          <div class="row">
+            <input id="gdlAuditAppFilter" placeholder="Filter app" style="max-width:130px; padding:2px 6px; font-size:12px;">
+            <input id="gdlAuditUserFilter" placeholder="Filter user" style="max-width:130px; padding:2px 6px; font-size:12px;">
+            <button class="btn btn-default btn-xs" onclick="loadAuditLog()">↻ Load Audit</button>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>Time</th><th>User</th><th>Method</th><th>Route / Resource</th><th>Status</th><th>Result</th></tr></thead>
+          <tbody id="gdlAuditTable"><tr><td colspan="6" class="muted">Click "Load Audit" to query recent security audit records.</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -807,11 +898,19 @@ function toast(msg) {
   setTimeout(() => el.style.display = 'none', 3200);
 }
 
+function getCookie(name) {
+  const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
 async function api(path, opts = {}) {
-  const res = await fetch('/api' + path, {
-    headers: { 'Content-Type': 'application/json', 'X-GONDOLIER-USER': 'admin', ...(opts.headers || {}) },
-    ...opts
-  });
+  const method = (opts.method || 'GET').toUpperCase();
+  const headers = { 'Content-Type': 'application/json', 'X-GONDOLIER-USER': 'admin', ...(opts.headers || {}) };
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const csrf = getCookie('gondolier_csrf');
+    if (csrf) headers['X-CSRF-Token'] = csrf;
+  }
+  const res = await fetch('/api' + path, { ...opts, headers });
   if (res.status === 204) return null;
   const text = await res.text();
   let data = null;
@@ -840,6 +939,8 @@ function switchView(view) {
   document.getElementById('view-' + view).classList.remove('hidden');
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   refreshAll();
+  if (view === 'templates') refreshTemplatesAndRepos();
+  if (view === 'config') loadAuditLog();
 }
 
 function onAppChange() {
@@ -967,9 +1068,11 @@ function renderPipelinesView() {
     return `
       <div class="execution-group">
         <div class="execution-group-header">
-          <div>
-            <strong style="font-size:14px;">${p.name}</strong>
-            <span class="muted" style="margin-left:8px;">v${p.version || 1} · ${(p.stages||[]).length} stages</span>
+          <div class="row">
+            <strong style="font-size:14px;">${escapeHtml(p.name)}</strong>
+            ${p.managedBy === 'git' ? `<span class="status-label st-run" title="Managed by Git (${escapeHtml(p.sourceCommit || '')})">Git Managed</span>` : ''}
+            ${p.type === 'templatedPipeline' ? `<span class="status-label st-dis">Template: ${escapeHtml(p.template?.id || '')}@${escapeHtml(p.template?.version || '')}</span>` : ''}
+            <span class="muted" style="margin-left:4px;">v${p.version || 1} · ${(p.stages||[]).length} stages</span>
           </div>
           <div class="row">
             <button class="btn btn-default btn-xs" onclick="openPipelineHistory('${escapeHtml(p.application)}','${escapeHtml(p.name)}')">📜 History</button>
@@ -1128,8 +1231,11 @@ function renderExecutionRow(e) {
       <div class="row" style="justify-content:space-between;">
         <div class="row">
           ${statusPill(e.status)}
+          ${e.rolledBack ? `<span class="status-label st-err gdl-rolled-back-badge" title="${escapeHtml(e.rollbackReason || 'Automatic rollback executed')}">↺ ROLLED BACK</span>` : ''}
           <strong>Execution #${e.id.slice(0, 8)}</strong>
-          <span class="muted">Triggered by ${e.trigger?.type || 'manual'} (${e.trigger?.user || 'admin'}) · Duration: ${dur}</span>
+          <span class="muted">Triggered by ${escapeHtml(e.trigger?.type || 'manual')} (${escapeHtml(e.trigger?.user || 'admin')}) · Duration: ${dur}</span>
+          ${e.rolledBack && e.rollbackReason ? `<span class="muted" style="color:var(--gdl-err); font-size:11px;">(${escapeHtml(e.rollbackReason)})</span>` : ''}
+          ${e.resolvedExpectedArtifacts && Object.keys(e.resolvedExpectedArtifacts).length ? `<span class="status-label st-dis">${Object.keys(e.resolvedExpectedArtifacts).length} artifact(s)</span>` : ''}
         </div>
         <div class="row">
           ${e.status === 'RUNNING' ? `
@@ -1156,16 +1262,21 @@ function selectStage(execId, stageId) {
 
 function renderStageDrawer(e, st) {
   const isJudgment = st.type === 'manualJudgment' && st.status === 'RUNNING';
+  const isCutoverWait = (st.type === 'deploy' || st.type === 'createServerGroup') && st.status === 'RUNNING' && st.context && st.context.awaitingCutover;
   const key = `${e.id}:${st.id}`;
   const cached = stageLogsCache[key] || st.logs || [];
   return `
     <div class="stage-drawer" id="gdl-stage-drawer">
       <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-        <div><strong>Stage Details: ${escapeHtml(st.name)}</strong> <span class="muted">(${escapeHtml(st.type)} · ref=${escapeHtml(st.refId)})</span> ${statusPill(st.status)}</div>
+        <div><strong>Stage Details: ${escapeHtml(st.name)}</strong> <span class="muted">(${escapeHtml(st.type)} · ref=${escapeHtml(st.refId)}${st.syntheticStageOwner ? ' · synthetic' : ''})</span> ${statusPill(st.status)}</div>
         <div class="row">
           ${isJudgment ? `
             <button class="btn btn-ok btn-xs" onclick="judge('${e.id}','${st.id}','continue')">✓ Continue (Approve)</button>
             <button class="btn btn-err btn-xs" onclick="judge('${e.id}','${st.id}','stop')">✕ Stop Pipeline</button>
+          ` : ''}
+          ${isCutoverWait ? `
+            <button class="btn btn-ok btn-xs" onclick="judge('${e.id}','${st.id}','continue')">✓ Approve Cutover</button>
+            <button class="btn btn-err btn-xs" onclick="judge('${e.id}','${st.id}','stop')">✕ Reject Cutover</button>
           ` : ''}
           ${st.status === 'TERMINAL' ? `<button class="btn btn-default btn-xs" onclick="restartStage('${e.id}','${st.id}')">↻ Restart Stage</button>` : ''}
         </div>
@@ -1678,13 +1789,34 @@ async function restoreSelectedRevision() {
 function addVisualTrigger() {
   const t = document.getElementById('newTrigType').value;
   const defaults = {
+    git: { type: 'git', enabled: true, source: 'github', project: 'acme', slug: (currentApp || 'app'), branch: 'main', events: ['push'], secretRef: '' },
     docker: { type: 'docker', enabled: true, repository: (currentApp || 'app'), tag: 'v[0-9]+\\.[0-9]+\\.[0-9]+' },
-    webhook: { type: 'webhook', enabled: true, source: 'github', payloadConstraints: { branch: 'main' } },
+    webhook: { type: 'webhook', enabled: true, source: 'ci', payloadConstraints: { branch: 'main' } },
     jenkins: { type: 'jenkins', enabled: true, master: 'gondolier-ci', job: (currentApp || 'app') + '-build' },
     cron: { type: 'cron', enabled: true, cronExpression: '0 */6 * * *' }
   };
   draftPipe.triggers = draftPipe.triggers || [];
   draftPipe.triggers.push(defaults[t]);
+  renderVisualBuilder();
+}
+
+function addExpectedArtifact() {
+  draftPipe.expectedArtifacts = draftPipe.expectedArtifacts || [];
+  const idx = draftPipe.expectedArtifacts.length + 1;
+  draftPipe.expectedArtifacts.push({
+    id: 'artifact-' + idx,
+    displayName: 'docker-image-' + idx,
+    matchArtifact: { type: 'docker/image', name: (currentApp || 'app'), reference: '' },
+    usePriorArtifact: true,
+    useDefaultArtifact: false,
+    defaultArtifact: { type: 'docker/image', name: (currentApp || 'app'), reference: '' },
+    required: true
+  });
+  renderVisualBuilder();
+}
+
+function removeExpectedArtifact(i) {
+  draftPipe.expectedArtifacts.splice(i, 1);
   renderVisualBuilder();
 }
 
@@ -1705,7 +1837,9 @@ function addVisualStage() {
     bakeManifest: { name: 'Bake K8s Manifest', config: { templateRenderer: 'HELM3', outputName: app, namespace: 'staging', overrides: { replicas: 2, image: 'gondolier:1.0.0', port: 7107 } } },
     deployManifest: { name: 'Deploy K8s Manifest', config: { account: 'k8s-local', namespace: 'staging', name: app, replicas: 2, image: 'gondolier:1.0.0' } },
     scaleManifest: { name: 'Scale K8s Manifest', config: { account: 'k8s-local', namespace: 'staging', manifestName: 'deployment ' + app, replicas: 4 } },
-    manualJudgment: { name: 'Manual Approval', config: { instructions: 'Approve rollout to next environment?' } },
+    undoRolloutManifest: { name: 'Undo Rollout Manifest', config: { account: 'k8s-local', namespace: 'staging', manifestName: 'deployment ' + app } },
+    rollbackCluster: { name: 'Rollback Cluster', config: { account: 'local-dev', region: 'us-east-1', cluster: app + '-staging' } },
+    manualJudgment: { name: 'Manual Approval', config: { instructions: 'Approve rollout to next environment?', rollbackOnStop: false } },
     vedettaCanary: { name: 'Canary Analysis', config: { passThreshold: 75, marginalThreshold: 50 } },
     checkPreconditions: { name: 'Check Preconditions', config: { preconditions: [{ type: 'expression', context: { expression: "${ trigger.type != '' }" } }] } },
     webhook: { name: 'Webhook Call', config: { method: 'POST', url: 'http://example.local/hook' } },
@@ -1744,6 +1878,8 @@ function toggleStageDep(stageIdx, depRef, checked) {
 function renderVisualBuilder() {
   document.getElementById('pbName').value = draftPipe.name || '';
   document.getElementById('pbDesc').value = draftPipe.description || '';
+  const rbAllEl = document.getElementById('pbRollbackOnFailure');
+  if (rbAllEl) rbAllEl.checked = !!draftPipe.rollbackOnFailure;
 
   // Render triggers
   const trigs = draftPipe.triggers || [];
@@ -1751,22 +1887,59 @@ function renderVisualBuilder() {
     ? '<div class="muted" style="font-size:12px;">No automated triggers configured (manual execution always available).</div>'
     : trigs.map((tr, i) => `
       <div class="row" style="margin-bottom:6px; background:var(--gdl-surface); padding:6px 8px; border:1px solid var(--gdl-border); border-radius:3px;">
-        <span class="status-label st-run">${tr.type}</span>
-        ${tr.type === 'docker' ? `
-          <input value="${tr.repository||''}" placeholder="Repository" style="max-width:170px;" oninput="draftPipe.triggers[${i}].repository=this.value">
-          <input value="${tr.tag||''}" placeholder="Tag or Regex" style="max-width:170px;" oninput="draftPipe.triggers[${i}].tag=this.value">
+        <span class="status-label st-run">${escapeHtml(tr.type)}</span>
+        ${tr.type === 'git' ? `
+          <select style="width:auto;" onchange="draftPipe.triggers[${i}].source=this.value">
+            <option value="github" ${tr.source==='github'?'selected':''}>GitHub</option>
+            <option value="gitlab" ${tr.source==='gitlab'?'selected':''}>GitLab</option>
+            <option value="bitbucket" ${tr.source==='bitbucket'?'selected':''}>Bitbucket</option>
+          </select>
+          <input value="${escapeHtml(tr.project||'')}" placeholder="Org / Project" style="max-width:120px;" oninput="draftPipe.triggers[${i}].project=this.value">
+          <input value="${escapeHtml(tr.slug||'')}" placeholder="Repo Slug" style="max-width:130px;" oninput="draftPipe.triggers[${i}].slug=this.value">
+          <input value="${escapeHtml(tr.branch||'')}" placeholder="Branch regex" style="max-width:120px;" oninput="draftPipe.triggers[${i}].branch=this.value">
+          <input value="${escapeHtml((tr.events||['push']).join(','))}" placeholder="push,tag,pr" style="max-width:110px;" oninput="draftPipe.triggers[${i}].events=this.value.split(',').map(s=>s.trim()).filter(Boolean)">
+          <input value="${escapeHtml(tr.secretRef||'')}" placeholder="secretRef env" style="max-width:120px;" oninput="draftPipe.triggers[${i}].secretRef=this.value">
+        ` : tr.type === 'docker' ? `
+          <input value="${escapeHtml(tr.repository||'')}" placeholder="Repository" style="max-width:170px;" oninput="draftPipe.triggers[${i}].repository=this.value">
+          <input value="${escapeHtml(tr.tag||'')}" placeholder="Tag or Regex" style="max-width:170px;" oninput="draftPipe.triggers[${i}].tag=this.value">
         ` : tr.type === 'webhook' ? `
-          <input value="${tr.source||''}" placeholder="Source (e.g. github)" style="max-width:150px;" oninput="draftPipe.triggers[${i}].source=this.value">
-          <input value="${tr.payloadConstraints?.branch||''}" placeholder="Branch filter" style="max-width:150px;" oninput="draftPipe.triggers[${i}].payloadConstraints={branch:this.value}">
+          <input value="${escapeHtml(tr.source||'')}" placeholder="Source (e.g. ci)" style="max-width:150px;" oninput="draftPipe.triggers[${i}].source=this.value">
+          <input value="${escapeHtml(tr.payloadConstraints?.branch||'')}" placeholder="Branch filter" style="max-width:150px;" oninput="draftPipe.triggers[${i}].payloadConstraints={branch:this.value}">
         ` : tr.type === 'cron' ? `
-          <input value="${tr.cronExpression||''}" placeholder="Cron (e.g. 0 */6 * * *)" style="max-width:200px;" oninput="draftPipe.triggers[${i}].cronExpression=this.value">
+          <input value="${escapeHtml(tr.cronExpression||'')}" placeholder="Cron (e.g. 0 */6 * * *)" style="max-width:200px;" oninput="draftPipe.triggers[${i}].cronExpression=this.value">
         ` : `
-          <input value="${tr.master||''}" placeholder="CI Master" style="max-width:150px;" oninput="draftPipe.triggers[${i}].master=this.value">
-          <input value="${tr.job||''}" placeholder="Job Name" style="max-width:180px;" oninput="draftPipe.triggers[${i}].job=this.value">
+          <input value="${escapeHtml(tr.master||'')}" placeholder="CI Master" style="max-width:150px;" oninput="draftPipe.triggers[${i}].master=this.value">
+          <input value="${escapeHtml(tr.job||'')}" placeholder="Job Name" style="max-width:180px;" oninput="draftPipe.triggers[${i}].job=this.value">
         `}
         <button class="btn btn-err btn-xs" onclick="removeVisualTrigger(${i})">✕</button>
       </div>
     `).join('');
+
+  // Render expected artifacts
+  const eas = draftPipe.expectedArtifacts || [];
+  const eaEl = document.getElementById('pbExpectedArtifactsList');
+  if (eaEl) {
+    eaEl.innerHTML = eas.length === 0
+      ? '<div class="muted" style="font-size:12px;">No expected artifacts declared.</div>'
+      : eas.map((ea, i) => {
+          ea.matchArtifact = ea.matchArtifact || {};
+          ea.defaultArtifact = ea.defaultArtifact || {};
+          return `
+            <div class="row" style="margin-bottom:6px; background:var(--gdl-surface); padding:6px 8px; border:1px solid var(--gdl-border); border-radius:3px;">
+              <input value="${escapeHtml(ea.id||'')}" placeholder="ID" style="max-width:110px;" oninput="draftPipe.expectedArtifacts[${i}].id=this.value">
+              <select style="width:auto;" onchange="draftPipe.expectedArtifacts[${i}].matchArtifact.type=this.value">
+                <option value="docker/image" ${ea.matchArtifact.type==='docker/image'?'selected':''}>docker/image</option>
+                <option value="git/repo" ${ea.matchArtifact.type==='git/repo'?'selected':''}>git/repo</option>
+                <option value="helm/chart" ${ea.matchArtifact.type==='helm/chart'?'selected':''}>helm/chart</option>
+              </select>
+              <input value="${escapeHtml(ea.matchArtifact.name||'')}" placeholder="Match name regex" style="max-width:160px;" oninput="draftPipe.expectedArtifacts[${i}].matchArtifact.name=this.value">
+              <input value="${escapeHtml(ea.defaultArtifact.reference||'')}" placeholder="Default ref (optional)" style="max-width:160px;" oninput="draftPipe.expectedArtifacts[${i}].defaultArtifact.reference=this.value; draftPipe.expectedArtifacts[${i}].useDefaultArtifact=!!this.value;">
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px;"><input type="checkbox" style="width:auto;" ${ea.required?'checked':''} onchange="draftPipe.expectedArtifacts[${i}].required=this.checked">Req</label>
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px;"><input type="checkbox" style="width:auto;" ${ea.usePriorArtifact?'checked':''} onchange="draftPipe.expectedArtifacts[${i}].usePriorArtifact=this.checked">Prior</label>
+              <button class="btn btn-err btn-xs" onclick="removeExpectedArtifact(${i})">✕</button>
+            </div>`;
+        }).join('');
+  }
 
   // Render visual DAG stage cards
   const stages = draftPipe.stages || [];
@@ -1810,25 +1983,50 @@ function renderVisualBuilder() {
       </div>`;
   } else if (st.type === 'deploy') {
     const accOpts = cachedAccounts.map(a => `<option value="${a.name}" ${c.account===a.name?'selected':''}>${a.name}</option>`).join('');
+    c.rollback = c.rollback || {};
+    const strat = c.strategy || 'redblack';
+    const stratOpts = strat === 'bluegreen' ? `
+      <div class="row" style="margin-top:8px;">
+        <div style="width:150px;"><label class="muted">Cutover Delay (s)</label><input type="number" value="${c.delayBeforeCutoverSec||0}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.delayBeforeCutoverSec=parseInt(this.value,10)||0"></div>
+        <div style="width:150px;"><label class="muted">Cleanup Delay (s)</label><input type="number" value="${c.delayBeforeCleanupSec||0}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.delayBeforeCleanupSec=parseInt(this.value,10)||0"></div>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; margin-top:16px;"><input type="checkbox" style="width:auto;" ${c.manualCutover?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.manualCutover=this.checked">Manual Cutover Gate</label>
+      </div>` : strat === 'rollingredblack' ? `
+      <div class="row" style="margin-top:8px;">
+        <div style="flex:1;"><label class="muted">Target Percentages (CSV)</label><input value="${(c.targetPercentages||[25,50,100]).join(',')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.targetPercentages=this.value.split(',').map(n=>parseInt(n.trim(),10)).filter(n=>n>0)"></div>
+        <div style="width:140px;"><label class="muted">Max Remaining</label><input type="number" value="${c.maxRemainingAsgs||2}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.maxRemainingAsgs=parseInt(this.value,10)||2"></div>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; margin-top:16px;"><input type="checkbox" style="width:auto;" ${c.scaleDown?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.scaleDown=this.checked">Scale Down Old</label>
+      </div>` : strat === 'redblack' ? `
+      <div class="row" style="margin-top:8px;">
+        <div style="width:140px;"><label class="muted">Max Remaining</label><input type="number" value="${c.maxRemainingAsgs||2}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.maxRemainingAsgs=parseInt(this.value,10)||2"></div>
+        <div style="width:160px;"><label class="muted">Disable Delay (s)</label><input type="number" value="${c.delayBeforeDisableSec||0}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.delayBeforeDisableSec=parseInt(this.value,10)||0"></div>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; margin-top:16px;"><input type="checkbox" style="width:auto;" ${c.scaleDown?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.scaleDown=this.checked">Scale Down Old</label>
+      </div>` : '';
     typeFields = `
       <div class="row">
         <div style="flex:1;"><label class="muted">Account</label><select onchange="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value">${accOpts}</select></div>
-        <div style="flex:1;"><label class="muted">Stack</label><input value="${c.stack||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.stack=this.value"></div>
+        <div style="flex:1;"><label class="muted">Stack</label><input value="${escapeHtml(c.stack||'staging')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.stack=this.value"></div>
         <div style="flex:1;"><label class="muted">Strategy</label>
-          <select onchange="draftPipe.stages[${activeDraftStageIdx}].config.strategy=this.value">
-            <option value="redblack" ${c.strategy==='redblack'?'selected':''}>Red/Black</option>
-            <option value="highlander" ${c.strategy==='highlander'?'selected':''}>Highlander</option>
-            <option value="none" ${c.strategy==='none'?'selected':''}>None</option>
+          <select id="gdlDeployStrategySelect" onchange="draftPipe.stages[${activeDraftStageIdx}].config.strategy=this.value; renderVisualBuilder();">
+            <option value="redblack" ${strat==='redblack'?'selected':''}>Red/Black</option>
+            <option value="bluegreen" ${strat==='bluegreen'?'selected':''}>Blue/Green</option>
+            <option value="highlander" ${strat==='highlander'?'selected':''}>Highlander</option>
+            <option value="rollingredblack" ${strat==='rollingredblack'?'selected':''}>Rolling Red/Black</option>
+            <option value="none" ${strat==='none'?'selected':''}>None</option>
           </select>
         </div>
         <div style="width:90px;"><label class="muted">Desired</label><input type="number" value="${c.desired||2}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.desired=parseInt(this.value,10)||1"></div>
+      </div>
+      ${stratOpts}
+      <div class="row" style="margin-top:8px;">
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px;"><input type="checkbox" style="width:auto;" ${c.rollback.onFailure?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.rollback.onFailure=this.checked">Auto-Rollback on Failure</label>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px;"><input type="checkbox" style="width:auto;" ${c.rollback.onCanaryFailure?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.rollback.onCanaryFailure=this.checked">Auto-Rollback on Canary Failure</label>
       </div>
       <div style="margin-top:8px;">
         <div class="row" style="justify-content:space-between;">
           <label class="muted">Image / Artifact (supports pipeline expressions)</label>
           <div class="row">
-            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.image=&quot;\${ #stage('Bake Image')['outputs']['imageName'] }&quot;; renderVisualBuilder();">Use Baked Image pipeline expressions</button>
-            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.image=&quot;\${ trigger.reference }&quot;; renderVisualBuilder();">Use Docker Trigger pipeline expressions</button>
+            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.image=&quot;\${ #stage('Bake Image')['outputs']['imageName'] }&quot;; renderVisualBuilder();">Use Baked Image</button>
+            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.image=&quot;\${ trigger.reference }&quot;; renderVisualBuilder();">Use Docker Trigger</button>
           </div>
         </div>
         <input value="${(c.image||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.image=this.value">
@@ -1843,34 +2041,76 @@ function renderVisualBuilder() {
             <option value="KUSTOMIZE" ${c.templateRenderer==='KUSTOMIZE'?'selected':''}>KUSTOMIZE</option>
           </select>
         </div>
-        <div style="flex:1;"><label class="muted">Output Name</label><input value="${c.outputName||'app'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.outputName=this.value"></div>
-        <div style="flex:1;"><label class="muted">Namespace</label><input value="${c.namespace||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
+        <div style="flex:1;"><label class="muted">Output Name</label><input value="${escapeHtml(c.outputName||'app')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.outputName=this.value"></div>
+        <div style="flex:1;"><label class="muted">Namespace</label><input value="${escapeHtml(c.namespace||'staging')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
         <div style="width:90px;"><label class="muted">Replicas</label><input type="number" value="${c.overrides.replicas||2}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.overrides.replicas=parseInt(this.value,10)||1"></div>
-        <div style="flex:1;"><label class="muted">Image Override</label><input value="${c.overrides.image||'gondolier:1.0.0'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.overrides.image=this.value"></div>
+        <div style="flex:1;"><label class="muted">Expected Artifact ID</label><input value="${escapeHtml(c.expectedArtifactId||'')}" placeholder="optional" oninput="draftPipe.stages[${activeDraftStageIdx}].config.expectedArtifactId=this.value"></div>
       </div>`;
   } else if (st.type === 'deployManifest') {
+    c.trafficManagement = c.trafficManagement || {};
+    c.rollback = c.rollback || {};
+    const tm = c.trafficManagement;
     typeFields = `
       <div class="row">
-        <div style="flex:1;"><label class="muted">K8s Account</label><input value="${c.account||'k8s-local'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
-        <div style="flex:1;"><label class="muted">Namespace</label><input value="${c.namespace||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
-        <div style="flex:2;">
-          <div class="row" style="justify-content:space-between;">
-            <label class="muted">Manifest Artifact pipeline expressions (or leave empty for direct image)</label>
-            <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.manifestArtifact=&quot;\${ #stage('Bake Helm Manifest')['outputs']['artifact'] }&quot;; renderVisualBuilder();">Bind Bake Stage</button>
-          </div>
-          <input value="${(c.manifestArtifact||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.manifestArtifact=this.value">
+        <div style="flex:1;"><label class="muted">K8s Account</label><input value="${escapeHtml(c.account||'k8s-local')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
+        <div style="flex:1;"><label class="muted">Namespace</label><input value="${escapeHtml(c.namespace||'staging')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
+        <div style="flex:1;"><label class="muted">Expected Artifact ID</label><input value="${escapeHtml(c.expectedArtifactId||'')}" placeholder="optional" oninput="draftPipe.stages[${activeDraftStageIdx}].config.expectedArtifactId=this.value"></div>
+      </div>
+      <div style="margin-top:8px;">
+        <div class="row" style="justify-content:space-between;">
+          <label class="muted">Manifest Artifact expression (or leave empty for direct image)</label>
+          <button class="btn btn-default btn-xs" onclick="draftPipe.stages[${activeDraftStageIdx}].config.manifestArtifact=&quot;\${ #stage('Bake Helm Manifest')['outputs']['artifact'] }&quot;; renderVisualBuilder();">Bind Bake Stage</button>
         </div>
+        <input value="${(c.manifestArtifact||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.manifestArtifact=this.value">
+      </div>
+      <div style="margin-top:8px; padding:8px; border:1px solid var(--gdl-border); border-radius:3px;">
+        <div class="row" style="justify-content:space-between;">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600;"><input type="checkbox" id="gdlTrafficMgmtToggle" style="width:auto;" ${tm.enabled?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.trafficManagement.enabled=this.checked; renderVisualBuilder();">Kubernetes Traffic Management (Service Selector Cutover)</label>
+        </div>
+        ${tm.enabled ? `
+          <div class="row" style="margin-top:6px;">
+            <div style="flex:2;"><label class="muted">Services (CSV)</label><input value="${escapeHtml((tm.services||[]).join(','))}" placeholder="service app-svc" oninput="draftPipe.stages[${activeDraftStageIdx}].config.trafficManagement.services=this.value.split(',').map(s=>s.trim()).filter(Boolean)"></div>
+            <div style="flex:1;"><label class="muted">Strategy</label>
+              <select onchange="draftPipe.stages[${activeDraftStageIdx}].config.trafficManagement.strategy=this.value">
+                <option value="redblack" ${tm.strategy==='redblack'?'selected':''}>Red/Black</option>
+                <option value="bluegreen" ${tm.strategy==='bluegreen'?'selected':''}>Blue/Green</option>
+                <option value="highlander" ${tm.strategy==='highlander'?'selected':''}>Highlander</option>
+                <option value="none" ${tm.strategy==='none'?'selected':''}>None</option>
+              </select>
+            </div>
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; margin-top:16px;"><input type="checkbox" style="width:auto;" ${tm.scaleDown?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.trafficManagement.scaleDown=this.checked">Scale Down Old</label>
+          </div>` : ''}
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px;"><input type="checkbox" style="width:auto;" ${c.rollback.onFailure?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.rollback.onFailure=this.checked">Auto-Rollback on Failure</label>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px;"><input type="checkbox" style="width:auto;" ${c.rollback.onCanaryFailure?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.rollback.onCanaryFailure=this.checked">Auto-Rollback on Canary Failure</label>
+      </div>`;
+  } else if (st.type === 'undoRolloutManifest') {
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">K8s Account</label><input value="${escapeHtml(c.account||'k8s-local')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
+        <div style="flex:1;"><label class="muted">Namespace</label><input value="${escapeHtml(c.namespace||'staging')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
+        <div style="flex:1;"><label class="muted">Manifest Name</label><input value="${escapeHtml(c.manifestName||'')}" placeholder="deployment app" oninput="draftPipe.stages[${activeDraftStageIdx}].config.manifestName=this.value"></div>
+      </div>`;
+  } else if (st.type === 'rollbackCluster') {
+    typeFields = `
+      <div class="row">
+        <div style="flex:1;"><label class="muted">Account</label><input value="${escapeHtml(c.account||'local-dev')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
+        <div style="flex:1;"><label class="muted">Region</label><input value="${escapeHtml(c.region||'us-east-1')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.region=this.value"></div>
+        <div style="flex:1;"><label class="muted">Cluster</label><input value="${escapeHtml(c.cluster||'')}" placeholder="app-staging" oninput="draftPipe.stages[${activeDraftStageIdx}].config.cluster=this.value"></div>
       </div>`;
   } else if (st.type === 'scaleManifest') {
     typeFields = `
       <div class="row">
-        <div style="flex:1;"><label class="muted">K8s Account</label><input value="${c.account||'k8s-local'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
-        <div style="flex:1;"><label class="muted">Namespace</label><input value="${c.namespace||'staging'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
-        <div style="flex:1;"><label class="muted">Manifest Name</label><input value="${c.manifestName||'deployment app'}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.manifestName=this.value"></div>
+        <div style="flex:1;"><label class="muted">K8s Account</label><input value="${escapeHtml(c.account||'k8s-local')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.account=this.value"></div>
+        <div style="flex:1;"><label class="muted">Namespace</label><input value="${escapeHtml(c.namespace||'staging')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.namespace=this.value"></div>
+        <div style="flex:1;"><label class="muted">Manifest Name</label><input value="${escapeHtml(c.manifestName||'deployment app')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.manifestName=this.value"></div>
         <div style="width:90px;"><label class="muted">Replicas</label><input type="number" value="${c.replicas||3}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.replicas=parseInt(this.value,10)||1"></div>
       </div>`;
   } else if (st.type === 'manualJudgment') {
-    typeFields = `<div><label class="muted">Approval Instructions</label><input value="${(c.instructions||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.instructions=this.value"></div>`;
+    typeFields = `
+      <div><label class="muted">Approval Instructions</label><input value="${(c.instructions||'').replace(/"/g,'&quot;')}" oninput="draftPipe.stages[${activeDraftStageIdx}].config.instructions=this.value"></div>
+      <div style="margin-top:6px;"><label style="display:inline-flex; align-items:center; gap:6px; font-size:12px;"><input type="checkbox" style="width:auto;" ${c.rollbackOnStop?'checked':''} onchange="draftPipe.stages[${activeDraftStageIdx}].config.rollbackOnStop=this.checked">Trigger Automatic Rollback if Stopped</label></div>`;
   } else if (st.type === 'vedettaCanary') {
     typeFields = `
       <div class="row">
@@ -1983,6 +2223,116 @@ async function judge(execId, stageId, decision) {
 }
 
 async function cancelExec(id) { await api(`/pipelines/${id}/cancel`, { method: 'PUT' }); refreshAll(); }
+
+async function refreshTemplatesAndRepos() {
+  try {
+    const [tpls, repos] = await Promise.all([
+      api('/pipelineTemplates').catch(() => []),
+      api('/pipelineRepos').catch(() => [])
+    ]);
+    document.getElementById('cnt-templates').textContent = (tpls || []).length;
+    document.getElementById('gdlTemplatesTable').innerHTML = (tpls || []).map(t => `
+      <tr>
+        <td><strong>${escapeHtml(t.id)}</strong></td>
+        <td><code>${escapeHtml(t.version || 'v1')}</code></td>
+        <td class="muted">${(t.variables || []).map(v => escapeHtml(v.name)).join(', ') || '-'}</td>
+        <td>${(t.stages || []).length}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="4" class="muted">No pipeline templates saved yet.</td></tr>';
+
+    document.getElementById('gdlReposTable').innerHTML = (repos || []).map(r => `
+      <tr>
+        <td>${escapeHtml(r.application)}</td>
+        <td><span class="status-label st-run">${escapeHtml(r.provider)}</span></td>
+        <td><code>${escapeHtml(r.slug)}</code></td>
+        <td class="muted">${escapeHtml(r.branch || 'main')} · ${escapeHtml(r.path || '.gondolier/pipelines/')}</td>
+        <td class="muted">${escapeHtml((r.lastCommit || '-').slice(0, 10))}</td>
+        <td class="row">
+          <button class="btn btn-default btn-xs" onclick="syncPipelineRepo('${escapeHtml(r.id)}')">↻ Sync Now</button>
+          <button class="btn btn-err btn-xs" onclick="deletePipelineRepo('${escapeHtml(r.id)}')">✕</button>
+        </td>
+      </tr>
+    `).join('') || '<tr><td colspan="6" class="muted">No GitOps pipeline repositories registered.</td></tr>';
+  } catch (e) { console.error(e); }
+}
+
+async function savePipelineTemplate() {
+  try {
+    const payload = JSON.parse(document.getElementById('gdlTemplateJson').value);
+    await api('/pipelineTemplates', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Pipeline template saved');
+    refreshTemplatesAndRepos();
+  } catch (e) { toast('Template error: ' + e.message); }
+}
+
+async function planPipelineTemplate() {
+  try {
+    const payload = JSON.parse(document.getElementById('gdlTemplateJson').value);
+    const res = await api('/pipelineTemplates/plan', { method: 'POST', body: JSON.stringify(payload) });
+    const out = document.getElementById('gdlTemplatePlanOut');
+    out.textContent = JSON.stringify(res, null, 2);
+    out.classList.remove('hidden');
+  } catch (e) { toast('Plan error: ' + e.message); }
+}
+
+async function savePipelineRepo() {
+  try {
+    const body = {
+      application: currentApp || 'gondolier-demo',
+      provider: document.getElementById('gdlRepoProvider').value,
+      slug: document.getElementById('gdlRepoSlug').value.trim(),
+      branch: document.getElementById('gdlRepoBranch').value.trim() || 'main',
+      path: document.getElementById('gdlRepoPath').value.trim() || '.gondolier/pipelines/',
+      tokenRef: document.getElementById('gdlRepoTokenRef').value.trim()
+    };
+    if (!body.slug) return toast('Repo slug is required (e.g. org/repo)');
+    await api('/pipelineRepos', { method: 'POST', body: JSON.stringify(body) });
+    toast('Pipeline repository registered');
+    refreshTemplatesAndRepos();
+  } catch (e) { toast('Repo error: ' + e.message); }
+}
+
+async function syncPipelineRepo(id) {
+  try {
+    await api('/pipelineRepos/' + encodeURIComponent(id) + '/sync', { method: 'POST' });
+    toast('Repository synced');
+    refreshTemplatesAndRepos();
+    refreshAll();
+  } catch (e) { toast('Sync error: ' + e.message); }
+}
+
+async function deletePipelineRepo(id) {
+  try {
+    await api('/pipelineRepos/' + encodeURIComponent(id), { method: 'DELETE' });
+    toast('Repository removed');
+    refreshTemplatesAndRepos();
+  } catch (e) { toast('Delete error: ' + e.message); }
+}
+
+async function loadAuditLog() {
+  const tbody = document.getElementById('gdlAuditTable');
+  if (!tbody) return;
+  try {
+    const app = document.getElementById('gdlAuditAppFilter').value.trim();
+    const user = document.getElementById('gdlAuditUserFilter').value.trim();
+    const qs = new URLSearchParams();
+    if (app) qs.set('app', app);
+    if (user) qs.set('user', user);
+    const rows = await api('/audit' + (qs.toString() ? '?' + qs.toString() : ''));
+    tbody.innerHTML = (rows || []).slice(0, 50).map(a => `
+      <tr>
+        <td class="muted">${a.timestamp ? new Date(a.timestamp).toLocaleTimeString() : '-'}</td>
+        <td><strong>${escapeHtml(a.user || 'anonymous')}</strong></td>
+        <td><code>${escapeHtml(a.method || '')}</code></td>
+        <td><code>${escapeHtml(a.route || a.path || '')}</code> ${a.resource ? `<span class="muted">(${escapeHtml(a.resource)})</span>` : ''}</td>
+        <td>${a.status || '-'}</td>
+        <td>${statusPill(a.result === 'ALLOWED' ? 'SUCCEEDED' : 'TERMINAL')}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="6" class="muted">No audit records found.</td></tr>';
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted">Audit log unavailable (${escapeHtml(e.message)}).</td></tr>`;
+  }
+}
 async function pauseExec(id) { await api(`/pipelines/${id}/pause`, { method: 'PUT' }); refreshAll(); }
 async function resumeExec(id) { await api(`/pipelines/${id}/resume`, { method: 'PUT' }); refreshAll(); }
 async function restartStage(id, sid) { await api(`/pipelines/${id}/stages/${sid}/restart`, { method: 'PUT' }); setTimeout(refreshAll, 350); }

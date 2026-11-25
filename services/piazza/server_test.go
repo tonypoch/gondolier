@@ -46,6 +46,19 @@ func TestPiazzaServesNewUIElementsAndProxiesAPI(t *testing.T) {
 		"sendTestNotification",
 		"computeLineDiff",
 		"stage.log",
+		"pbRollbackOnFailure",
+		"pbExpectedArtifactsList",
+		"addExpectedArtifact",
+		"gdlDeployStrategySelect",
+		"gdlTrafficMgmtToggle",
+		"gdl-rolled-back-badge",
+		"view-templates",
+		"gdlTemplatesPanel",
+		"gdlReposPanel",
+		"gdlPlanTemplateBtn",
+		"gdlAuditPanel",
+		"loadAuditLog",
+		"gondolier_csrf",
 	}
 	for _, tok := range requiredTokens {
 		if !strings.Contains(html, tok) {
