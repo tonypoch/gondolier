@@ -22,6 +22,24 @@ data:
   GONDOLIER_DOCKER_REGISTRY_URL: {{ .Values.dockerRegistry.url | quote }}
   GONDOLIER_DOCKER_REGISTRY_PULL_HOST: {{ .Values.dockerRegistry.pullHost | quote }}
   GONDOLIER_DOCKER_POLL_INTERVAL_SEC: {{ .Values.dockerRegistry.pollIntervalSec | quote }}
+  {{- if .Values.notifications }}
+  {{- if .Values.notifications.publicUrl }}
+  GONDOLIER_PUBLIC_URL: {{ .Values.notifications.publicUrl | quote }}
+  {{- end }}
+  {{- if .Values.notifications.smtp }}
+  {{- if .Values.notifications.smtp.host }}
+  GONDOLIER_SMTP_HOST: {{ .Values.notifications.smtp.host | quote }}
+  GONDOLIER_SMTP_PORT: {{ .Values.notifications.smtp.port | default 587 | quote }}
+  GONDOLIER_SMTP_FROM: {{ .Values.notifications.smtp.from | default "gondolier@localhost" | quote }}
+  GONDOLIER_SMTP_TLS_MODE: {{ .Values.notifications.smtp.tlsMode | default "starttls" | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.notifications.telegram }}
+  {{- if .Values.notifications.telegram.baseUrl }}
+  GONDOLIER_TELEGRAM_BASE_URL: {{ .Values.notifications.telegram.baseUrl | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
   {{- if .Values.prometheus.externalUrl }}
   GONDOLIER_PROMETHEUS_URL: {{ .Values.prometheus.externalUrl | quote }}
   {{- else if .Values.prometheus.enabled }}

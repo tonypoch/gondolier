@@ -39,6 +39,10 @@ spec:
             - secretRef:
                 name: {{ $full }}-auth
             {{- end }}
+            {{- if and .Values.notifications (or .Values.notifications.smtp.password .Values.notifications.telegram.botToken) }}
+            - secretRef:
+                name: {{ $full }}-notifications
+            {{- end }}
           ports:
             {{- range $svcName, $svc := .Values.services }}
             {{- if $svc.enabled }}
@@ -111,6 +115,10 @@ spec:
             {{- if $root.Values.globalConfig.authEnabled }}
             - secretRef:
                 name: {{ $full }}-auth
+            {{- end }}
+            {{- if and (eq $svcName "campanile") $root.Values.notifications (or $root.Values.notifications.smtp.password $root.Values.notifications.telegram.botToken) }}
+            - secretRef:
+                name: {{ $full }}-notifications
             {{- end }}
           ports:
             - name: http
