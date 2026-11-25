@@ -59,9 +59,12 @@ func WriteError(w http.ResponseWriter, status int, msg string) {
 // DecodeJSON decodes the request body into dst.
 func DecodeJSON(r *http.Request, dst any) error {
 	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes()+1))
 	if err != nil {
 		return err
+	}
+	if int64(len(body)) > MaxBodyBytes() {
+		return &http.MaxBytesError{Limit: MaxBodyBytes()}
 	}
 	if len(body) == 0 {
 		return nil
@@ -87,18 +90,15 @@ func NewID() string {
 	return hex.EncodeToString(b)
 }
 
-// Wrap applies standard CORS, request ID, recovery, Prometheus /metrics, and structured logging middleware.
+// Wrap applies standard security headers, CORS, body limits, request ID, recovery, Prometheus /metrics, and structured logging middleware.
 func Wrap(serviceName string, h http.Handler) http.Handler {
 	boot := time.Now()
 	reg := metrics.Default()
 	reg.SetGauge("gondolier_service_up", "Whether the Gondolier microservice is up (1 = UP).", map[string]string{"service": serviceName}, 1)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GONDOLIER-USER, X-Request-Id")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
+		applySecurityHeaders(w, r, serviceName)
+		if applyCORS(w, r) {
 			return
 		}
 
@@ -107,6 +107,10 @@ func Wrap(serviceName string, h http.Handler) http.Handler {
 			reg.SetGauge("gondolier_service_uptime_seconds", "Uptime of the Gondolier microservice in seconds.", map[string]string{"service": serviceName}, time.Since(boot).Seconds())
 			reg.ServeHTTP(w, r)
 			return
+		}
+
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes())
 		}
 
 		start := time.Now()
