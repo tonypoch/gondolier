@@ -265,6 +265,7 @@ func (s *Server) routes() {
 	s.handle("POST /webhooks/{type}/{source}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleWebhook)
 	s.handle("GET /events", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListEvents)
 	s.handle("GET /notifications", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListNotifications)
+	s.registerNotificationAndLogRoutes()
 
 	// CI / Builds / Artifacts / Docker Registry (Arsenale)
 	s.handle("GET /v2/builds", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListMasters)

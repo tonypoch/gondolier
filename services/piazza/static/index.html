@@ -339,6 +339,65 @@
     border-left: 4px solid #4bb8e8; padding: 10px 15px; border-radius: 3px;
     font-size: 12.5px; box-shadow: 0 4px 16px rgba(0,0,0,.35); display: none; z-index: 90;
   }
+
+  /* Execution DAG SVG Graph */
+  .gdl-dag-wrap {
+    margin-top: 10px; overflow-x: auto; padding: 6px 2px;
+    background: var(--gdl-canvas-bg); border: 1px solid var(--gdl-border); border-radius: 3px;
+  }
+  .gdl-dag-svg { display: block; min-height: 76px; }
+  .gdl-dag-node { cursor: pointer; }
+  .gdl-dag-node:hover .gdl-dag-box { filter: brightness(0.96); }
+  .gdl-dag-box { fill: var(--gdl-surface); stroke: var(--gdl-border-strong); stroke-width: 1.2; }
+  .gdl-dag-node.selected .gdl-dag-box { stroke: var(--gdl-accent); stroke-width: 2.4; }
+  .gdl-dag-node.synthetic .gdl-dag-box { stroke-dasharray: 4 3; }
+  .gdl-dag-edge { fill: none; stroke: var(--gdl-border-strong); stroke-width: 1.8; }
+  .gdl-dag-title { fill: var(--gdl-text); font-size: 11.5px; font-weight: 700; font-family: inherit; }
+  .gdl-dag-sub { fill: var(--gdl-muted); font-size: 10px; font-family: inherit; }
+
+  /* Stage Logs Viewer */
+  .gdl-logs-panel {
+    margin-top: 10px; border: 1px solid var(--gdl-border); border-radius: 3px; background: var(--gdl-surface);
+  }
+  .gdl-logs-toolbar {
+    padding: 6px 10px; background: var(--gdl-surface-alt); border-bottom: 1px solid var(--gdl-border);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .gdl-log-box {
+    max-height: 220px; overflow-y: auto; padding: 8px 10px;
+    background: var(--gdl-code-bg); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; line-height: 1.5;
+  }
+  .gdl-log-line { display: flex; gap: 8px; padding: 1px 0; word-break: break-word; }
+  .gdl-log-ts { color: var(--gdl-muted); flex-shrink: 0; }
+  .gdl-log-lvl { font-weight: 700; flex-shrink: 0; min-width: 44px; }
+  .gdl-lvl-INFO { color: var(--gdl-run); }
+  .gdl-lvl-WARN { color: var(--gdl-warn); }
+  .gdl-lvl-ERROR { color: var(--gdl-err); }
+  .gdl-lvl-DEBUG { color: var(--gdl-muted); }
+
+  /* Pipeline Revision History & Diff */
+  .gdl-diff-box {
+    border: 1px solid var(--gdl-border); border-radius: 3px; overflow: auto; max-height: 360px;
+    background: var(--gdl-code-bg); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; line-height: 1.45;
+  }
+  .gdl-diff-line { display: flex; white-space: pre; padding: 0 8px; }
+  .gdl-diff-num { width: 40px; flex-shrink: 0; color: var(--gdl-muted); user-select: none; text-align: right; padding-right: 8px; }
+  .gdl-diff-sign { width: 16px; flex-shrink: 0; font-weight: 700; user-select: none; }
+  .gdl-diff-add { background: var(--gdl-ok-bg); color: var(--gdl-text); }
+  .gdl-diff-del { background: var(--gdl-err-bg); color: var(--gdl-text); }
+  .gdl-diff-sbs { display: grid; grid-template-columns: 1fr 1fr; }
+  .gdl-diff-sbs > div { border-right: 1px solid var(--gdl-border); overflow-x: auto; }
+
+  /* Notifications Editor */
+  .gdl-notif-card {
+    border: 1px solid var(--gdl-border); border-radius: 3px; padding: 10px;
+    margin-bottom: 10px; background: var(--gdl-surface-alt);
+  }
+  .gdl-when-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+  .gdl-when-grid label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; }
+  .gdl-when-grid input[type="checkbox"] { width: auto; margin: 0; }
 </style>
 </head>
 <body>
@@ -431,6 +490,7 @@
           <div class="row">
             <span>Pipeline Studio (Archivio)</span>
             <button class="btn btn-xs" id="tabBtnVisual" onclick="setEditorMode('visual')">Visual Stage Builder</button>
+            <button class="btn btn-default btn-xs" id="tabBtnNotifications" onclick="setEditorMode('notifications')">Notifications</button>
             <button class="btn btn-default btn-xs" id="tabBtnJson" onclick="setEditorMode('json')">Edit as JSON</button>
           </div>
           <div class="row">
@@ -497,6 +557,24 @@
             <div id="pbStageForm" style="border:1px solid var(--gdl-border-strong); border-radius:3px; padding:12px; background:var(--gdl-surface-alt);"></div>
           </div>
 
+          <!-- NOTIFICATIONS EDITOR -->
+          <div id="notificationsStageEditor" class="hidden">
+            <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+              <strong style="font-size:12px; text-transform:uppercase; color:var(--gdl-muted);">Pipeline Notifications (Campanile)</strong>
+              <div class="row">
+                <select id="gdlNewNotifType" style="width:auto; padding:3px 6px; font-size:12px;">
+                  <option value="email">Email (SMTP)</option>
+                  <option value="telegram">Telegram Bot</option>
+                  <option value="teams">Microsoft Teams (Adaptive Card)</option>
+                  <option value="slack">Slack Webhook</option>
+                  <option value="webhook">Generic Webhook</option>
+                </select>
+                <button class="btn btn-xs" onclick="addPipelineNotification()">+ Add Notification</button>
+              </div>
+            </div>
+            <div id="gdlNotificationsList"></div>
+          </div>
+
           <!-- RAW JSON EDITOR (synced two-way) -->
           <div id="jsonStageEditor" class="hidden">
             <textarea id="pipelineJson" style="min-height:240px;"></textarea>
@@ -506,6 +584,34 @@
             <button class="btn" onclick="savePipeline()">✓ Save Pipeline</button>
             <button class="btn btn-default" onclick="togglePipelineEditor()">Cancel</button>
           </div>
+        </div>
+      </div>
+
+      <!-- PIPELINE REVISION HISTORY & DIFF PANEL -->
+      <div id="gdlHistoryPanel" class="gdl-panel hidden">
+        <div class="gdl-panel-header">
+          <div class="row">
+            <span id="gdlHistoryTitle">Pipeline Revision History</span>
+          </div>
+          <div class="row">
+            <button class="btn btn-default btn-xs" id="gdlDiffUnifiedBtn" onclick="setDiffMode('unified')">Unified Diff</button>
+            <button class="btn btn-default btn-xs" id="gdlDiffSbsBtn" onclick="setDiffMode('sbs')">Side-by-Side</button>
+            <button class="btn btn-default btn-xs" onclick="closePipelineHistory()">✕ Close</button>
+          </div>
+        </div>
+        <div class="gdl-panel-body">
+          <div id="gdlHistoryControls" class="row" style="margin-bottom:10px; justify-content:space-between;">
+            <div class="row">
+              <label class="muted" style="font-size:11px; font-weight:700;">BASE (OLD):</label>
+              <select id="gdlHistRevA" style="width:auto;" onchange="renderHistoryDiff()"></select>
+              <label class="muted" style="font-size:11px; font-weight:700;">COMPARE (NEW):</label>
+              <select id="gdlHistRevB" style="width:auto;" onchange="renderHistoryDiff()"></select>
+            </div>
+            <div class="row">
+              <button class="btn btn-warn btn-xs" id="gdlRestoreRevBtn" onclick="restoreSelectedRevision()">↺ Restore Selected (Base) Revision</button>
+            </div>
+          </div>
+          <div id="gdlHistoryDiffContainer" class="gdl-diff-box"></div>
         </div>
       </div>
 
@@ -667,6 +773,18 @@ let cachedSGs = [];
 let cachedAccounts = [];
 let selectedSGKey = '';
 let selectedStageKey = ''; // execId:stageId
+let stageLogsCache = {}; // execId:stageId -> StageLog[]
+let stageLogLevelFilter = 'ALL';
+let stageLogAutoScroll = true;
+let historyRevisions = [];
+let historyTargetPipe = null;
+let historyDiffMode = 'unified';
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 /* Theme Switcher (Light <-> Dark Slate) */
 function applyTheme(theme) {
@@ -854,6 +972,7 @@ function renderPipelinesView() {
             <span class="muted" style="margin-left:8px;">v${p.version || 1} · ${(p.stages||[]).length} stages</span>
           </div>
           <div class="row">
+            <button class="btn btn-default btn-xs" onclick="openPipelineHistory('${escapeHtml(p.application)}','${escapeHtml(p.name)}')">📜 History</button>
             <button class="btn btn-default btn-xs" onclick="editExistingPipeline('${p.id}')">✎ Configure</button>
             <button class="btn btn-xs" onclick="triggerPipeline('${p.application}','${p.name}')">▶ Start Manual Execution</button>
           </div>
@@ -866,21 +985,137 @@ function renderPipelinesView() {
   document.getElementById('pipelinesContainer').innerHTML = html || '<div class="muted">No pipelines defined for this application.</div>';
 }
 
+function stageStatusColor(st) {
+  const s = (st.type === 'manualJudgment' && st.status === 'RUNNING') ? 'MANUAL' : (st.status || '').toUpperCase();
+  if (s === 'SUCCEEDED') return 'var(--gdl-ok)';
+  if (s === 'RUNNING') return 'var(--gdl-run)';
+  if (s === 'MANUAL' || s === 'PAUSED' || s === 'SKIPPED') return 'var(--gdl-warn)';
+  if (s === 'TERMINAL' || s === 'STOPPED' || s === 'CANCELED') return 'var(--gdl-err)';
+  return 'var(--gdl-disabled)';
+}
+
+function renderExecutionDAG(e) {
+  const stages = e.stages || [];
+  if (!stages.length) return '';
+
+  const byRef = {};
+  const byId = {};
+  stages.forEach(st => {
+    byRef[st.refId] = st;
+    byId[st.id] = st;
+  });
+
+  // Compute topological layer (column) for each stage (supporting parallel branches & synthetic stages).
+  const layerMap = {};
+  const visiting = {};
+  function getLayer(st) {
+    if (layerMap[st.refId] !== undefined) return layerMap[st.refId];
+    if (visiting[st.refId]) return 0; // cycle guard
+    visiting[st.refId] = true;
+    let maxParent = -1;
+    const reqs = st.requisiteStageRefIds || [];
+    for (const r of reqs) {
+      if (byRef[r]) maxParent = Math.max(maxParent, getLayer(byRef[r]));
+    }
+    const parentId = st.parentStageId || (st.context && st.context.parentStageId);
+    if (parentId && byId[parentId] && byId[parentId].refId !== st.refId) {
+      maxParent = Math.max(maxParent, getLayer(byId[parentId]));
+    }
+    visiting[st.refId] = false;
+    layerMap[st.refId] = maxParent + 1;
+    return layerMap[st.refId];
+  }
+  stages.forEach(st => getLayer(st));
+
+  const cols = {};
+  let maxCol = 0;
+  stages.forEach(st => {
+    const c = layerMap[st.refId] || 0;
+    maxCol = Math.max(maxCol, c);
+    (cols[c] = cols[c] || []).push(st);
+  });
+
+  const nodeW = 166, nodeH = 52, gapX = 48, gapY = 16, padX = 14, padY = 12;
+  let maxRows = 1;
+  Object.values(cols).forEach(arr => { maxRows = Math.max(maxRows, arr.length); });
+
+  const pos = {};
+  for (let c = 0; c <= maxCol; c++) {
+    const arr = cols[c] || [];
+    const totalH = arr.length * nodeH + Math.max(0, arr.length - 1) * gapY;
+    const fullH = maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
+    const offsetY = padY + Math.floor((fullH - totalH) / 2);
+    arr.forEach((st, rowIdx) => {
+      pos[st.refId] = {
+        x: padX + c * (nodeW + gapX),
+        y: offsetY + rowIdx * (nodeH + gapY)
+      };
+    });
+  }
+
+  const svgW = padX * 2 + (maxCol + 1) * nodeW + maxCol * gapX;
+  const svgH = padY * 2 + maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
+  const markerId = 'gdl-arrow-' + e.id.replace(/[^a-zA-Z0-9_-]/g, '');
+
+  const edges = [];
+  stages.forEach(st => {
+    const to = pos[st.refId];
+    if (!to) return;
+    const parents = new Set(st.requisiteStageRefIds || []);
+    const parentId = st.parentStageId || (st.context && st.context.parentStageId);
+    if (parentId && byId[parentId]) parents.add(byId[parentId].refId);
+    parents.forEach(ref => {
+      const from = pos[ref];
+      if (!from) return;
+      const x1 = from.x + nodeW;
+      const y1 = from.y + nodeH / 2;
+      const x2 = to.x;
+      const y2 = to.y + nodeH / 2;
+      const mx = (x1 + x2) / 2;
+      edges.push(`<path class="gdl-dag-edge" d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" marker-end="url(#${markerId})"/>`);
+    });
+  });
+
+  const nodes = stages.map(st => {
+    const p = pos[st.refId];
+    const key = `${e.id}:${st.id}`;
+    const isSel = selectedStageKey === key;
+    const isSynthetic = !!(st.parentStageId || (st.context && (st.context.syntheticStageOwner || st.context.parentStageId)));
+    const color = stageStatusColor(st);
+    const title = (st.name || st.type || '').slice(0, 22);
+    const sub = `${st.type}${isSynthetic ? ' · synthetic' : ''} · ${st.status}`.slice(0, 26);
+    return `
+      <g class="gdl-dag-node ${isSel ? 'selected' : ''} ${isSynthetic ? 'synthetic' : ''}"
+         transform="translate(${p.x},${p.y})" onclick="selectStage('${e.id}','${st.id}')">
+        <rect class="gdl-dag-box" width="${nodeW}" height="${nodeH}" rx="4" ry="4"/>
+        <rect x="0" y="0" width="${nodeW}" height="5" rx="2" fill="${color}"/>
+        <text class="gdl-dag-title" x="10" y="24">${escapeHtml(title)}</text>
+        <text class="gdl-dag-sub" x="10" y="40">${escapeHtml(sub)}</text>
+      </g>
+    `;
+  }).join('');
+
+  return `
+    <div class="gdl-dag-wrap" id="gdl-dag-${e.id}">
+      <svg class="gdl-dag-svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}">
+        <defs>
+          <marker id="${markerId}" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="var(--gdl-border-strong)"/>
+          </marker>
+        </defs>
+        ${edges.join('')}
+        ${nodes}
+      </svg>
+    </div>
+  `;
+}
+
 function renderExecutionRow(e) {
   const dur = e.startTime ? (((e.endTime || Date.now()) - e.startTime) / 1000).toFixed(1) + 's' : '-';
   let activeStage = null;
-  const bars = (e.stages || []).map(st => {
-    const key = `${e.id}:${st.id}`;
-    const isSel = selectedStageKey === key;
-    if (isSel) activeStage = st;
-    const barClass = (st.type === 'manualJudgment' && st.status === 'RUNNING') ? 'MANUAL' : st.status;
-    return `
-      <div class="gdl-stage-bar ${barClass} ${isSel?'selected':''}" onclick="selectStage('${e.id}','${st.id}')">
-        <div style="font-weight:700; font-size:12px;">${st.name || st.type}</div>
-        <div class="muted" style="font-size:11px; margin-top:2px;">${st.type} · ${st.status}</div>
-      </div>
-    `;
-  }).join('');
+  (e.stages || []).forEach(st => {
+    if (selectedStageKey === `${e.id}:${st.id}`) activeStage = st;
+  });
 
   // Auto-open manual judgment stage if waiting for user input
   if (!activeStage) {
@@ -904,7 +1139,7 @@ function renderExecutionRow(e) {
           ${e.status === 'PAUSED' ? `<button class="btn btn-ok btn-xs" onclick="resumeExec('${e.id}')">▶ Resume</button>` : ''}
         </div>
       </div>
-      <div class="gdl-stages">${bars}</div>
+      ${renderExecutionDAG(e)}
       ${activeStage ? renderStageDrawer(e, activeStage) : ''}
     </div>
   `;
@@ -914,14 +1149,19 @@ function selectStage(execId, stageId) {
   const key = `${execId}:${stageId}`;
   selectedStageKey = (selectedStageKey === key) ? '' : key;
   renderPipelinesView();
+  if (selectedStageKey) {
+    loadStageLogs(execId, stageId);
+  }
 }
 
 function renderStageDrawer(e, st) {
   const isJudgment = st.type === 'manualJudgment' && st.status === 'RUNNING';
+  const key = `${e.id}:${st.id}`;
+  const cached = stageLogsCache[key] || st.logs || [];
   return `
-    <div class="stage-drawer">
+    <div class="stage-drawer" id="gdl-stage-drawer">
       <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-        <div><strong>Stage Details: ${st.name}</strong> <span class="muted">(${st.type})</span> ${statusPill(st.status)}</div>
+        <div><strong>Stage Details: ${escapeHtml(st.name)}</strong> <span class="muted">(${escapeHtml(st.type)} · ref=${escapeHtml(st.refId)})</span> ${statusPill(st.status)}</div>
         <div class="row">
           ${isJudgment ? `
             <button class="btn btn-ok btn-xs" onclick="judge('${e.id}','${st.id}','continue')">✓ Continue (Approve)</button>
@@ -930,12 +1170,89 @@ function renderStageDrawer(e, st) {
           ${st.status === 'TERMINAL' ? `<button class="btn btn-default btn-xs" onclick="restartStage('${e.id}','${st.id}')">↻ Restart Stage</button>` : ''}
         </div>
       </div>
-      ${st.error ? `<div style="color:var(--gdl-err); font-weight:600; margin-bottom:6px;">Error: ${st.error}</div>` : ''}
-      ${st.context?.instructions ? `<div style="margin-bottom:6px;"><strong>Instructions:</strong> ${st.context.instructions}</div>` : ''}
-      <div class="muted" style="font-size:11px; font-weight:700;">STAGE OUTPUTS &amp; CONTEXT</div>
-      <pre>${JSON.stringify({ context: st.context, outputs: st.outputs }, null, 2)}</pre>
+      ${st.error ? `<div style="color:var(--gdl-err); font-weight:600; margin-bottom:6px;">Error: ${escapeHtml(st.error)}</div>` : ''}
+      ${st.context?.instructions ? `<div style="margin-bottom:6px;"><strong>Instructions:</strong> ${escapeHtml(st.context.instructions)}</div>` : ''}
+
+      <div class="gdl-logs-panel" id="gdl-stage-logs-panel">
+        <div class="gdl-logs-toolbar">
+          <div class="row">
+            <strong style="font-size:11px; text-transform:uppercase; color:var(--gdl-muted);">Stage Logs (Live SSE)</strong>
+            <select id="gdlLogLevelFilter" style="width:auto; padding:2px 6px; font-size:11px;" onchange="stageLogLevelFilter=this.value; renderStageLogsDOM('${e.id}','${st.id}')">
+              <option value="ALL" ${stageLogLevelFilter==='ALL'?'selected':''}>Level: ALL</option>
+              <option value="INFO" ${stageLogLevelFilter==='INFO'?'selected':''}>INFO</option>
+              <option value="WARN" ${stageLogLevelFilter==='WARN'?'selected':''}>WARN</option>
+              <option value="ERROR" ${stageLogLevelFilter==='ERROR'?'selected':''}>ERROR</option>
+              <option value="DEBUG" ${stageLogLevelFilter==='DEBUG'?'selected':''}>DEBUG</option>
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; cursor:pointer;">
+              <input type="checkbox" id="gdlLogAutoScroll" style="width:auto;" ${stageLogAutoScroll?'checked':''} onchange="stageLogAutoScroll=this.checked">
+              <span>Auto-scroll</span>
+            </label>
+          </div>
+          <button class="btn btn-default btn-xs" onclick="loadStageLogs('${e.id}','${st.id}')">↻ Reload Logs</button>
+        </div>
+        <div class="gdl-log-box" id="gdl-stage-logs">${formatStageLogLines(cached)}</div>
+      </div>
+
+      <div class="muted" style="font-size:11px; font-weight:700; margin-top:10px;">STAGE OUTPUTS &amp; CONTEXT</div>
+      <pre>${escapeHtml(JSON.stringify({ context: st.context, outputs: st.outputs }, null, 2))}</pre>
     </div>
   `;
+}
+
+function formatStageLogLines(logs) {
+  const filtered = (logs || []).filter(l => stageLogLevelFilter === 'ALL' || (l.level || 'INFO').toUpperCase() === stageLogLevelFilter);
+  if (!filtered.length) return '<div class="muted">No stage log entries matching filter.</div>';
+  return filtered.map(l => {
+    const ts = l.timestamp ? new Date(l.timestamp).toISOString().slice(11, 23) : '--:--:--';
+    const lvl = (l.level || 'INFO').toUpperCase();
+    const tid = l.taskId ? `<span class="muted">[${escapeHtml(l.taskId)}]</span> ` : '';
+    return `<div class="gdl-log-line"><span class="gdl-log-ts">${ts}</span><span class="gdl-log-lvl gdl-lvl-${lvl}">${lvl}</span><span>${tid}${escapeHtml(l.message)}</span></div>`;
+  }).join('');
+}
+
+async function loadStageLogs(execId, stageId) {
+  const key = `${execId}:${stageId}`;
+  try {
+    const res = await api(`/pipelines/${encodeURIComponent(execId)}/stages/${encodeURIComponent(stageId)}/logs`);
+    if (res && Array.isArray(res.logs)) {
+      stageLogsCache[key] = res.logs;
+    }
+  } catch {
+    // Graceful fallback: use logs embedded on the execution stage object if endpoint is unavailable.
+    const ex = cachedExecs.find(x => x.id === execId);
+    const st = ex && (ex.stages || []).find(s => s.id === stageId);
+    stageLogsCache[key] = (st && st.logs) || stageLogsCache[key] || [];
+  }
+  renderStageLogsDOM(execId, stageId);
+}
+
+function renderStageLogsDOM(execId, stageId) {
+  const box = document.getElementById('gdl-stage-logs');
+  if (!box || selectedStageKey !== `${execId}:${stageId}`) return;
+  box.innerHTML = formatStageLogLines(stageLogsCache[`${execId}:${stageId}`] || []);
+  if (stageLogAutoScroll) box.scrollTop = box.scrollHeight;
+}
+
+function onStageLogSSE(ev) {
+  try {
+    const d = JSON.parse(ev.data);
+    if (!d || !d.executionId || !d.stageId) return;
+    const key = `${d.executionId}:${d.stageId}`;
+    stageLogsCache[key] = stageLogsCache[key] || [];
+    stageLogsCache[key].push({
+      timestamp: d.timestamp || Date.now(),
+      level: d.level || 'INFO',
+      message: d.message || '',
+      taskId: d.taskId || ''
+    });
+    if (stageLogsCache[key].length > 500) {
+      stageLogsCache[key] = stageLogsCache[key].slice(-500);
+    }
+    if (selectedStageKey === key) {
+      renderStageLogsDOM(d.executionId, d.stageId);
+    }
+  } catch {}
 }
 
 function renderClustersView() {
@@ -1072,8 +1389,13 @@ function renderDeliveryView(md) {
 }
 
 let editorMode = 'visual';
-let draftPipe = { name: '', application: '', description: '', triggers: [], stages: [] };
+let draftPipe = { name: '', application: '', description: '', triggers: [], notifications: [], stages: [] };
 let activeDraftStageIdx = 0;
+
+const NOTIFICATION_EVENTS = [
+  'pipeline.starting', 'pipeline.complete', 'pipeline.failed',
+  'stage.starting', 'stage.complete', 'stage.failed', 'manualJudgment'
+];
 
 function openNewPipelineBuilder() {
   const p = document.getElementById('pipelineEditorPanel');
@@ -1087,6 +1409,7 @@ function editExistingPipeline(pipeId) {
   if (!found) return;
   draftPipe = JSON.parse(JSON.stringify(found));
   draftPipe.triggers = draftPipe.triggers || [];
+  draftPipe.notifications = draftPipe.notifications || [];
   draftPipe.stages = draftPipe.stages || [];
   activeDraftStageIdx = 0;
   document.getElementById('pipelineJson').value = JSON.stringify(draftPipe, null, 2);
@@ -1095,13 +1418,14 @@ function editExistingPipeline(pipeId) {
 }
 
 function setEditorMode(mode) {
-  if (mode === 'json' && editorMode === 'visual') {
+  if (mode === 'json' && editorMode !== 'json') {
     draftPipe.application = currentApp || draftPipe.application || 'gondolier-demo';
     document.getElementById('pipelineJson').value = JSON.stringify(draftPipe, null, 2);
-  } else if (mode === 'visual' && editorMode === 'json') {
+  } else if (mode !== 'json' && editorMode === 'json') {
     try {
       draftPipe = JSON.parse(document.getElementById('pipelineJson').value);
       draftPipe.triggers = draftPipe.triggers || [];
+      draftPipe.notifications = draftPipe.notifications || [];
       draftPipe.stages = draftPipe.stages || [];
       activeDraftStageIdx = 0;
     } catch (e) {
@@ -1111,10 +1435,244 @@ function setEditorMode(mode) {
   }
   editorMode = mode;
   document.getElementById('visualStageEditor').classList.toggle('hidden', mode !== 'visual');
+  document.getElementById('notificationsStageEditor').classList.toggle('hidden', mode !== 'notifications');
   document.getElementById('jsonStageEditor').classList.toggle('hidden', mode !== 'json');
   document.getElementById('tabBtnVisual').className = mode === 'visual' ? 'btn btn-xs' : 'btn btn-default btn-xs';
+  document.getElementById('tabBtnNotifications').className = mode === 'notifications' ? 'btn btn-xs' : 'btn btn-default btn-xs';
   document.getElementById('tabBtnJson').className = mode === 'json' ? 'btn btn-xs' : 'btn btn-default btn-xs';
   if (mode === 'visual') renderVisualBuilder();
+  if (mode === 'notifications') renderNotificationsEditor();
+}
+
+function addPipelineNotification() {
+  const t = document.getElementById('gdlNewNotifType').value;
+  draftPipe.notifications = draftPipe.notifications || [];
+  draftPipe.notifications.push({
+    type: t,
+    level: 'pipeline',
+    address: t === 'email' ? 'ops@example.com' : (t === 'slack' ? '#deployments' : ''),
+    chatId: t === 'telegram' ? '' : undefined,
+    webhookUrl: (t === 'teams' || t === 'webhook') ? '' : undefined,
+    webhookUrlRef: '',
+    when: ['pipeline.complete', 'pipeline.failed'],
+    message: {}
+  });
+  renderNotificationsEditor();
+}
+
+function removePipelineNotification(idx) {
+  draftPipe.notifications.splice(idx, 1);
+  renderNotificationsEditor();
+}
+
+function toggleNotifWhen(idx, evKey, checked) {
+  const n = draftPipe.notifications[idx];
+  const cur = new Set(n.when || []);
+  if (checked) cur.add(evKey); else cur.delete(evKey);
+  n.when = Array.from(cur);
+}
+
+function setNotifCustomMsg(idx, evKey, text) {
+  const n = draftPipe.notifications[idx];
+  n.message = n.message || {};
+  if (text.trim()) {
+    n.message[evKey] = { text };
+  } else {
+    delete n.message[evKey];
+  }
+}
+
+function getNotifCustomMsg(n, evKey) {
+  if (!n.message || !n.message[evKey]) return '';
+  return typeof n.message[evKey] === 'string' ? n.message[evKey] : (n.message[evKey].text || '');
+}
+
+function renderNotificationsEditor() {
+  const list = draftPipe.notifications || [];
+  const el = document.getElementById('gdlNotificationsList');
+  if (!list.length) {
+    el.innerHTML = '<div class="muted">No notifications configured for this pipeline. Select a channel above and click "+ Add Notification".</div>';
+    return;
+  }
+  el.innerHTML = list.map((n, i) => {
+    const firstEv = (n.when && n.when[0]) || 'pipeline.complete';
+    const customText = getNotifCustomMsg(n, firstEv);
+    let targetFields = '';
+    if (n.type === 'email') {
+      targetFields = `<div style="flex:2;"><label class="muted">Recipients (comma-separated)</label><input value="${escapeHtml(n.address||'')}" placeholder="alice@example.com, bob@example.com" oninput="draftPipe.notifications[${i}].address=this.value"></div>`;
+    } else if (n.type === 'telegram') {
+      targetFields = `<div style="flex:2;"><label class="muted">Telegram Chat ID(s)</label><input value="${escapeHtml(n.chatId||n.address||'')}" placeholder="-1001234567890" oninput="draftPipe.notifications[${i}].chatId=this.value"></div>`;
+    } else {
+      targetFields = `
+        <div style="flex:2;"><label class="muted">Webhook URL (or Slack #channel)</label><input value="${escapeHtml(n.webhookUrl||n.address||'')}" placeholder="https://hooks.example.com/..." oninput="draftPipe.notifications[${i}].webhookUrl=this.value; draftPipe.notifications[${i}].address=this.value"></div>
+        <div style="flex:1;"><label class="muted">Secret Ref (optional)</label><input value="${escapeHtml(n.webhookUrlRef||'')}" placeholder="e.g. TEAMS_PROD_HOOK" oninput="draftPipe.notifications[${i}].webhookUrlRef=this.value"></div>`;
+    }
+    const whenChecks = NOTIFICATION_EVENTS.map(evKey => {
+      const chk = (n.when || []).includes(evKey) ? 'checked' : '';
+      return `<label><input type="checkbox" ${chk} onchange="toggleNotifWhen(${i},'${evKey}',this.checked)"><span>${evKey}</span></label>`;
+    }).join('');
+
+    return `
+      <div class="gdl-notif-card">
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <div class="row">
+            <select style="width:auto;" onchange="draftPipe.notifications[${i}].type=this.value; renderNotificationsEditor();">
+              ${['email','telegram','teams','slack','webhook'].map(ch => `<option value="${ch}" ${n.type===ch?'selected':''}>${ch.toUpperCase()}</option>`).join('')}
+            </select>
+            <span class="muted" style="font-size:11px;">Notification #${i+1}</span>
+          </div>
+          <div class="row">
+            <button class="btn btn-default btn-xs" onclick="sendTestNotification(${i})">✉ Send Test</button>
+            <button class="btn btn-err btn-xs" onclick="removePipelineNotification(${i})">✕</button>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:8px;">${targetFields}</div>
+        <div class="muted" style="font-size:11px; font-weight:700;">NOTIFY WHEN:</div>
+        <div class="gdl-when-grid">${whenChecks}</div>
+        <div style="margin-top:8px;">
+          <label class="muted" style="font-size:11px;">Custom Message Template for <code>${escapeHtml(firstEv)}</code> (optional, supports <code>{{.App}}</code>, <code>{{.Pipeline}}</code>, <code>{{.Status}}</code>, <code>{{.URL}}</code>, <code>{{.ApproveURL}}</code>)</label>
+          <input value="${escapeHtml(customText)}" placeholder="Leave blank for default template" oninput="setNotifCustomMsg(${i},'${firstEv}',this.value)">
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function sendTestNotification(idx) {
+  const n = (draftPipe.notifications || [])[idx];
+  if (!n) return;
+  try {
+    const payload = {
+      type: n.type,
+      address: n.address || '',
+      chatId: n.chatId || '',
+      webhookUrl: n.webhookUrl || '',
+      webhookUrlRef: n.webhookUrlRef || '',
+      application: currentApp || draftPipe.application || 'gondolier-demo',
+      pipeline: draftPipe.name || 'test-pipeline',
+      event: (n.when && n.when[0]) || 'pipeline.complete'
+    };
+    const res = await api('/notifications/test', { method: 'POST', body: JSON.stringify(payload) });
+    toast(`Test notification (${n.type}): ${res.status || 'SENT'}`);
+  } catch (e) {
+    toast('Test notification unavailable or failed: ' + e.message);
+  }
+}
+
+/* Pipeline Revision History & Myers/LCS Line Diff */
+async function openPipelineHistory(app, name) {
+  historyTargetPipe = { app, name };
+  const panel = document.getElementById('gdlHistoryPanel');
+  panel.classList.remove('hidden');
+  document.getElementById('gdlHistoryTitle').textContent = `Revision History — ${app} / ${name}`;
+  document.getElementById('gdlHistoryDiffContainer').innerHTML = '<div style="padding:12px;" class="muted">Loading revisions...</div>';
+
+  try {
+    const revs = await api(`/pipelines/${encodeURIComponent(app)}/${encodeURIComponent(name)}/history?limit=30`);
+    historyRevisions = Array.isArray(revs) ? revs : [];
+  } catch (e) {
+    historyRevisions = [];
+    document.getElementById('gdlHistoryDiffContainer').innerHTML = `<div style="padding:12px;" class="muted">Revision history endpoint unavailable (${escapeHtml(e.message)}).</div>`;
+    return;
+  }
+  if (!historyRevisions.length) {
+    document.getElementById('gdlHistoryDiffContainer').innerHTML = '<div style="padding:12px;" class="muted">No saved revisions found yet. Save the pipeline to record revision history.</div>';
+    return;
+  }
+
+  const opts = historyRevisions.map((r, idx) => {
+    const ts = r.updateTs ? new Date(r.updateTs).toLocaleString() : 'unknown';
+    const who = r.lastModifiedBy || 'admin';
+    return `<option value="${idx}">v${r.version || (historyRevisions.length - idx)} · ${ts} (${who})</option>`;
+  }).join('');
+  const selA = document.getElementById('gdlHistRevA');
+  const selB = document.getElementById('gdlHistRevB');
+  selA.innerHTML = opts;
+  selB.innerHTML = opts;
+  selA.value = String(Math.min(1, historyRevisions.length - 1));
+  selB.value = '0';
+  setDiffMode(historyDiffMode);
+}
+
+function closePipelineHistory() {
+  document.getElementById('gdlHistoryPanel').classList.add('hidden');
+}
+
+function setDiffMode(mode) {
+  historyDiffMode = mode;
+  document.getElementById('gdlDiffUnifiedBtn').className = mode === 'unified' ? 'btn btn-xs' : 'btn btn-default btn-xs';
+  document.getElementById('gdlDiffSbsBtn').className = mode === 'sbs' ? 'btn btn-xs' : 'btn btn-default btn-xs';
+  renderHistoryDiff();
+}
+
+function computeLineDiff(aLines, bLines) {
+  const n = aLines.length, m = bLines.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = (aLines[i] === bLines[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const ops = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (aLines[i] === bLines[j]) {
+      ops.push({ type: 'ctx', lineA: i + 1, lineB: j + 1, text: aLines[i] });
+      i++; j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ type: 'del', lineA: i + 1, lineB: '', text: aLines[i] });
+      i++;
+    } else {
+      ops.push({ type: 'add', lineA: '', lineB: j + 1, text: bLines[j] });
+      j++;
+    }
+  }
+  while (i < n) { ops.push({ type: 'del', lineA: i + 1, lineB: '', text: aLines[i] }); i++; }
+  while (j < m) { ops.push({ type: 'add', lineA: '', lineB: j + 1, text: bLines[j] }); j++; }
+  return ops;
+}
+
+function renderHistoryDiff() {
+  const box = document.getElementById('gdlHistoryDiffContainer');
+  if (!historyRevisions.length) return;
+  const idxA = parseInt(document.getElementById('gdlHistRevA').value, 10) || 0;
+  const idxB = parseInt(document.getElementById('gdlHistRevB').value, 10) || 0;
+  const revA = historyRevisions[idxA];
+  const revB = historyRevisions[idxB];
+  const linesA = JSON.stringify(revA, null, 2).split('\n');
+  const linesB = JSON.stringify(revB, null, 2).split('\n');
+  const ops = computeLineDiff(linesA, linesB);
+
+  if (historyDiffMode === 'sbs') {
+    const left = ops.filter(o => o.type !== 'add').map(o =>
+      `<div class="gdl-diff-line ${o.type==='del'?'gdl-diff-del':''}"><span class="gdl-diff-num">${o.lineA}</span><span class="gdl-diff-sign">${o.type==='del'?'-':' '}</span><span>${escapeHtml(o.text)}</span></div>`
+    ).join('');
+    const right = ops.filter(o => o.type !== 'del').map(o =>
+      `<div class="gdl-diff-line ${o.type==='add'?'gdl-diff-add':''}"><span class="gdl-diff-num">${o.lineB}</span><span class="gdl-diff-sign">${o.type==='add'?'+':' '}</span><span>${escapeHtml(o.text)}</span></div>`
+    ).join('');
+    box.innerHTML = `<div class="gdl-diff-sbs"><div>${left}</div><div>${right}</div></div>`;
+  } else {
+    box.innerHTML = ops.map(o => {
+      const cls = o.type === 'add' ? 'gdl-diff-add' : (o.type === 'del' ? 'gdl-diff-del' : '');
+      const sign = o.type === 'add' ? '+' : (o.type === 'del' ? '-' : ' ');
+      return `<div class="gdl-diff-line ${cls}"><span class="gdl-diff-num">${o.lineA}</span><span class="gdl-diff-num">${o.lineB}</span><span class="gdl-diff-sign">${sign}</span><span>${escapeHtml(o.text)}</span></div>`;
+    }).join('');
+  }
+}
+
+async function restoreSelectedRevision() {
+  const idxA = parseInt(document.getElementById('gdlHistRevA').value, 10) || 0;
+  const rev = historyRevisions[idxA];
+  if (!rev) return;
+  try {
+    const clone = JSON.parse(JSON.stringify(rev));
+    await api('/pipelines', { method: 'POST', body: JSON.stringify(clone) });
+    toast(`Restored ${clone.name} from v${rev.version || '?'}`);
+    closePipelineHistory();
+    refreshAll();
+  } catch (e) {
+    toast('Restore failed: ' + e.message);
+  }
 }
 
 function addVisualTrigger() {
@@ -1394,7 +1952,7 @@ function loadTemplate(kind) {
 async function savePipeline() {
   try {
     let obj;
-    if (editorMode === 'visual') {
+    if (editorMode !== 'json') {
       draftPipe.application = currentApp || draftPipe.application || 'gondolier-demo';
       obj = draftPipe;
     } else {
@@ -1640,6 +2198,7 @@ async function initAuthAndSSE() {
     es.addEventListener('execution.updated', triggerFastRefresh);
     es.addEventListener('pipeline.saved', triggerFastRefresh);
     es.addEventListener('resource.updated', triggerFastRefresh);
+    es.addEventListener('stage.log', onStageLogSSE);
     es.onerror = () => {
       badge.className = 'status-label st-warn';
       badge.textContent = 'SSE: RECONNECTING';
@@ -1655,7 +2214,22 @@ async function oidcLogout() {
   window.location.reload();
 }
 
-refreshAll();
+/* Support deep links from notifications: #applications/{app}/executions/{execId}/stages/{stageId} */
+function applyDeepLinkHash() {
+  const m = window.location.hash.match(/^#applications\/([^/]+)\/executions\/([^/]+)(?:\/stages\/([^/]+))?/);
+  if (!m) return;
+  currentApp = decodeURIComponent(m[1]);
+  if (m[2] && m[3]) {
+    selectedStageKey = `${decodeURIComponent(m[2])}:${decodeURIComponent(m[3])}`;
+  }
+}
+applyDeepLinkHash();
+refreshAll().then(() => {
+  if (selectedStageKey) {
+    const [eid, sid] = selectedStageKey.split(':');
+    if (eid && sid) loadStageLogs(eid, sid);
+  }
+});
 initAuthAndSSE();
 setInterval(refreshAll, 15000);
 </script>

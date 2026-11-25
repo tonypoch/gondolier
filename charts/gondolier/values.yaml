@@ -93,6 +93,20 @@ gitWebhooks:
   gitlabToken: ""
   bitbucketToken: ""
 
+# Optional Campanile notification channels (SMTP email and Telegram Bot)
+notifications:
+  publicUrl: ""
+  smtp:
+    host: ""
+    port: 587
+    username: ""
+    password: ""
+    from: "gondolier@localhost"
+    tlsMode: "starttls"
+  telegram:
+    botToken: ""
+    baseUrl: "https://api.telegram.org"
+
 # Optional in-cluster Prometheus server scraping /metrics from all Gondolier services for Vedetta
 prometheus:
   enabled: false

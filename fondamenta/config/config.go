@@ -58,6 +58,17 @@ type Config struct {
 	OIDCAdminGroup   string `json:"oidcAdminGroup,omitempty"`
 	SessionSecret    string `json:"sessionSecret,omitempty"`
 
+	// Public Piazza URL and notification channel credentials (Campanile)
+	PublicURL        string `json:"publicUrl,omitempty"`
+	SMTPHost         string `json:"smtpHost,omitempty"`
+	SMTPPort         int    `json:"smtpPort,omitempty"`
+	SMTPUsername     string `json:"smtpUsername,omitempty"`
+	SMTPPassword     string `json:"smtpPassword,omitempty"`
+	SMTPFrom         string `json:"smtpFrom,omitempty"`
+	SMTPTLSMode      string `json:"smtpTlsMode,omitempty"` // starttls, tls, none
+	TelegramBotToken string `json:"telegramBotToken,omitempty"`
+	TelegramBaseURL  string `json:"telegramBaseUrl,omitempty"`
+
 	ArchivioURL  string `json:"archivioUrl"`
 	VaporettoURL string `json:"vaporettoUrl"`
 	DogeURL      string `json:"dogeUrl"`
@@ -138,6 +149,15 @@ func Default() Config {
 		OIDCGroupsClaim:        envStr("GONDOLIER_OIDC_GROUPS_CLAIM", "groups"),
 		OIDCAdminGroup:         envStr("GONDOLIER_OIDC_ADMIN_GROUP", "admin"),
 		SessionSecret:          envStr("GONDOLIER_SESSION_SECRET", "gondolier-default-session-secret"),
+		PublicURL:              envStr("GONDOLIER_PUBLIC_URL", ""),
+		SMTPHost:               envStr("GONDOLIER_SMTP_HOST", ""),
+		SMTPPort:               envInt("GONDOLIER_SMTP_PORT", 587),
+		SMTPUsername:           envStr("GONDOLIER_SMTP_USERNAME", ""),
+		SMTPPassword:           envStr("GONDOLIER_SMTP_PASSWORD", ""),
+		SMTPFrom:               envStr("GONDOLIER_SMTP_FROM", ""),
+		SMTPTLSMode:            envStr("GONDOLIER_SMTP_TLS_MODE", "starttls"),
+		TelegramBotToken:       envStr("GONDOLIER_TELEGRAM_BOT_TOKEN", ""),
+		TelegramBaseURL:        envStr("GONDOLIER_TELEGRAM_BASE_URL", "https://api.telegram.org"),
 		Ports:                  ports,
 	}
 	cfg.ApplyHost(host)

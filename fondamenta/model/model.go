@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // ExecutionStatus is the state machine of a pipeline execution.
 type ExecutionStatus string
@@ -110,14 +113,40 @@ type Trigger struct {
 	Payload            map[string]any    `json:"payload,omitempty"`
 }
 
+// NotificationMessage holds a custom message template for a notification event.
+// It unmarshals from either a plain JSON string or an object {"text": "..."}.
+type NotificationMessage struct {
+	Text string `json:"text"`
+}
+
+// UnmarshalJSON accepts either a JSON string or an object with a "text" field.
+func (m *NotificationMessage) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		m.Text = s
+		return nil
+	}
+	var obj struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return err
+	}
+	m.Text = obj.Text
+	return nil
+}
+
 // Notification defines a notification channel attached to an application or pipeline.
 type Notification struct {
-	ID      string            `json:"id,omitempty"`
-	Address string            `json:"address"`
-	Level   string            `json:"level"` // application, pipeline, stage
-	Type    string            `json:"type"`  // slack, email, webhook
-	When    []string          `json:"when"`  // pipeline.starting, pipeline.complete, pipeline.failed
-	Message map[string]string `json:"message,omitempty"`
+	ID            string                         `json:"id,omitempty"`
+	Address       string                         `json:"address,omitempty"`
+	ChatID        string                         `json:"chatId,omitempty"`
+	WebhookURL    string                         `json:"webhookUrl,omitempty"`
+	WebhookURLRef string                         `json:"webhookUrlRef,omitempty"`
+	Level         string                         `json:"level,omitempty"` // application, pipeline, stage
+	Type          string                         `json:"type"`            // slack, email, webhook, telegram, teams
+	When          []string                       `json:"when"`            // pipeline.starting, pipeline.complete, pipeline.failed, stage.starting, stage.complete, stage.failed, manualJudgment
+	Message       map[string]NotificationMessage `json:"message,omitempty"`
 }
 
 // StageConfig defines a stage in a pipeline configuration.
@@ -254,6 +283,14 @@ type AuthContext struct {
 	AllowedAccounts []string `json:"allowedAccounts,omitempty"`
 }
 
+// StageLog records a timestamped log line emitted during stage execution.
+type StageLog struct {
+	Timestamp int64  `json:"timestamp"`
+	Level     string `json:"level"` // INFO, WARN, ERROR, DEBUG
+	Message   string `json:"message"`
+	TaskID    string `json:"taskId,omitempty"`
+}
+
 // StageExecution represents a runtime stage within a Doge Execution.
 type StageExecution struct {
 	ID                   string          `json:"id"`
@@ -269,6 +306,7 @@ type StageExecution struct {
 	Context              map[string]any  `json:"context"`
 	Outputs              map[string]any  `json:"outputs,omitempty"`
 	Tasks                []TaskExecution `json:"tasks,omitempty"`
+	Logs                 []StageLog      `json:"logs,omitempty"`
 	Error                string          `json:"error,omitempty"`
 }
 

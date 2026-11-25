@@ -120,6 +120,7 @@ Gondolier stores state in local JSON files by default. Set `GONDOLIER_POSTGRES_U
 ---
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 ## 3. Security
 
 ### 3.1 Security Architecture
@@ -301,3 +302,73 @@ Archivio stores versioned pipeline templates with typed variables (`string`, `in
 Define `expectedArtifacts` on a pipeline (`id`, `displayName`, `matchArtifact`, `useDefaultArtifact`, `defaultArtifact`, `usePriorArtifact`, `required`). At execution start, Doge binds each expected artifact in order: trigger artifacts, prior execution artifact, default artifact. If a required artifact remains unresolved, Doge marks the execution `TERMINAL` with an error message.
 
 Reference bound artifacts in pipeline expressions with `${ #artifact('docker-image').reference }` or `${ trigger.artifacts[0].reference }`. In `deployManifest` and `bakeManifest` stages, set `expectedArtifactId` to substitute container images or pass input artifacts automatically.
+
+---
+
+## 6. Notifications (Campanile)
+
+### 6.1 Supported Channels
+Campanile sends pipeline and stage lifecycle notifications through five channel types: `email`, `telegram`, `teams`, `slack`, and `webhook`. Campanile retries temporary delivery errors with exponential backoff and stores the status and error message in the notification history.
+
+### 6.2 Environment Variables
+Set credentials through environment variables or Kubernetes Secrets. Do not store tokens or passwords in ConfigMaps.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GONDOLIER_PUBLIC_URL` | `http://127.0.0.1:7100` | Base Piazza URL used in execution and manual judgment approve links. |
+| `GONDOLIER_SMTP_HOST` | — | SMTP server hostname for `email` notifications. |
+| `GONDOLIER_SMTP_PORT` | `587` | SMTP server port. |
+| `GONDOLIER_SMTP_USERNAME` | — | SMTP PLAIN authentication username. |
+| `GONDOLIER_SMTP_PASSWORD` | — | SMTP PLAIN authentication password (secret). |
+| `GONDOLIER_SMTP_FROM` | `gondolier@localhost` | Sender address for email notifications. |
+| `GONDOLIER_SMTP_TLS_MODE` | `starttls` | SMTP TLS mode: `starttls`, `tls`, or `none`. |
+| `GONDOLIER_TELEGRAM_BOT_TOKEN` | — | Telegram Bot API token (secret). |
+| `GONDOLIER_TELEGRAM_BASE_URL` | `https://api.telegram.org` | Telegram Bot API base URL. |
+| `GONDOLIER_WEBHOOK_<NAME>` | — | Secret webhook URL referenced by `webhookUrlRef` in pipeline JSON. |
+
+### 6.3 Pipeline Notification JSON Fields
+Add entries to the `notifications` array in a pipeline definition or application notification config.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `type` | string | Channel type: `email`, `telegram`, `teams`, `slack`, or `webhook`. |
+| `address` | string | Comma-separated email recipients, Slack channel, or webhook URL. |
+| `chatId` | string | Telegram chat ID or comma-separated chat IDs. |
+| `webhookUrl` | string | Direct webhook URL for `teams`, `slack`, or `webhook`. |
+| `webhookUrlRef` | string | Name of an environment secret holding the webhook URL. |
+| `when` | string[] | Events: `pipeline.starting`, `pipeline.complete`, `pipeline.failed`, `stage.starting`, `stage.complete`, `stage.failed`, `manualJudgment`. |
+| `message` | object | Map of event key to `{"text": "..."}` template. Supports Go `text/template` fields (`.App`, `.Pipeline`, `.ExecutionID`, `.StageName`, `.Status`, `.URL`, `.ApproveURL`) and `${ ... }` pipeline expressions. |
+
+### 6.4 Notification API Endpoints
+1. List delivery history and status:
+   ```bash
+   curl http://127.0.0.1:7101/notifications
+   ```
+2. Send a test notification through Dogana:
+   ```bash
+   curl -X POST http://127.0.0.1:7101/notifications/test \
+     -H 'Content-Type: application/json' \
+     -d '{"type":"webhook","webhookUrl":"http://example.local/hook","application":"gondolier-demo","pipeline":"release"}'
+   ```
+
+---
+
+## 7. Stage Logs and Piazza Execution UI
+
+### 7.1 Stage Logs (Doge)
+Doge records up to 500 timestamped log entries (`timestamp`, `level`, `message`, `taskId`) for each stage. Doge persists stage logs with the execution and publishes each new line on the SSE stream (`/stream`) as a `stage.log` event.
+
+1. Fetch logs for a stage through Dogana:
+   ```bash
+   curl "http://127.0.0.1:7101/pipelines/<execution-id>/stages/<stage-id>/logs?level=INFO"
+   ```
+2. Fetch pipeline revision history through Dogana:
+   ```bash
+   curl "http://127.0.0.1:7101/pipelines/<app>/<pipeline-name>/history?limit=20"
+   ```
+
+### 7.2 Piazza Visual Tools
+1. Open the **Pipelines** view to inspect each execution as an interactive SVG stage graph with parallel branches and status colors.
+2. Click any stage node to open the stage details panel and view live-tailed stage logs with level filters and auto-scroll.
+3. Click **History** on any pipeline to compare two saved revisions in a unified or side-by-side JSON diff and restore an earlier revision.
+4. Click **Configure** and select the **Notifications** tab to edit channel rules and send test notifications.

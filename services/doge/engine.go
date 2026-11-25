@@ -351,6 +351,7 @@ func (s *Server) executeStage(
 					}
 					se.Outputs["skippedReason"] = fmt.Sprintf("stageEnabled expression %q evaluated to false", expr)
 				})
+				s.appendStageLog(execID, stage.ID, "WARN", fmt.Sprintf("Stage skipped: stageEnabled expression %q evaluated to false", expr), "")
 				return
 			}
 		}
@@ -372,6 +373,7 @@ func (s *Server) executeStage(
 		defer cancelTimeout()
 	}
 
+	taskID := httpx.NewID()[:8]
 	updateStage(idx, func(se *model.StageExecution) {
 		se.Status = model.StatusRunning
 		se.StartTime = model.NowMillis()
@@ -380,6 +382,10 @@ func (s *Server) executeStage(
 			se.Outputs = map[string]any{}
 		}
 	})
+	stage.Status = model.StatusRunning
+	stage.Context = evalCtxMap
+	s.appendStageLog(execID, stage.ID, "INFO", fmt.Sprintf("Starting stage %q (type=%s)", stage.Name, stage.Type), taskID)
+	s.emitStageEvent(exec, stage, "doge:stage:starting")
 
 	outputs, finalStatus, err := s.runStageLogic(stageCtx, exec, stage.ID, stage.Type, evalCtxMap, ctrl, exprCtx)
 	if ctrl.isEvicted() {
@@ -413,7 +419,7 @@ func (s *Server) executeStage(
 			se.Error = err.Error()
 		}
 		se.Tasks = append(se.Tasks, model.TaskExecution{
-			ID:        httpx.NewID()[:8],
+			ID:        taskID,
 			Name:      stage.Type,
 			Status:    finalStatus,
 			StartTime: se.StartTime,
@@ -421,6 +427,20 @@ func (s *Server) executeStage(
 			Message:   se.Error,
 		})
 	})
+
+	stage.Status = finalStatus
+	if err != nil {
+		stage.Error = err.Error()
+		s.appendStageLog(execID, stage.ID, "ERROR", fmt.Sprintf("Stage %q finished with %s: %v", stage.Name, finalStatus, err), taskID)
+		s.emitStageEvent(exec, stage, "doge:stage:failed")
+	} else {
+		msg := fmt.Sprintf("Stage %q finished with %s", stage.Name, finalStatus)
+		if summary := summarizeOutputs(outputs); summary != "" {
+			msg += " (" + summary + ")"
+		}
+		s.appendStageLog(execID, stage.ID, "INFO", msg, taskID)
+		s.emitStageEvent(exec, stage, "doge:stage:complete")
+	}
 
 	// Merge exported variables into execution context when evaluateVariables runs.
 	if stage.Type == "evaluateVariables" && len(outputs) > 0 {
@@ -476,6 +496,15 @@ func (s *Server) runStageLogic(
 				return out, model.StatusSucceeded, nil
 			}
 			return out, model.StatusStopped, fmt.Errorf("manual judgment stopped by %s", user)
+		}
+		s.appendStageLog(exec.ID, stageID, "INFO", "Waiting for manual judgment approval", "")
+		for _, st := range exec.Stages {
+			if st.ID == stageID {
+				st.Status = model.StatusRunning
+				st.Context = cfg
+				s.emitStageEvent(exec, st, "doge:stage:manualJudgment")
+				break
+			}
 		}
 		ch := ctrl.judgmentChan(stageID)
 		select {
@@ -556,16 +585,16 @@ func (s *Server) runStageLogic(
 		return s.runDeployManifestStage(ctx, exec, cfg)
 
 	case "undoRolloutManifest":
-		return s.runVaporettoOp(ctx, exec, "undoRolloutManifest", cfg)
+		return s.runVaporettoOpWithStage(ctx, exec, stageID, "undoRolloutManifest", cfg)
 
 	case "scaleManifest":
-		return s.runVaporettoOp(ctx, exec, "scaleManifest", cfg)
+		return s.runVaporettoOpWithStage(ctx, exec, stageID, "scaleManifest", cfg)
 
 	case "deleteManifest":
-		return s.runVaporettoOp(ctx, exec, "deleteManifest", cfg)
+		return s.runVaporettoOpWithStage(ctx, exec, stageID, "deleteManifest", cfg)
 
 	case "resizeServerGroup", "disableServerGroup", "enableServerGroup", "destroyServerGroup", "rollbackCluster":
-		return s.runVaporettoOp(ctx, exec, stageType, cfg)
+		return s.runVaporettoOpWithStage(ctx, exec, stageID, stageType, cfg)
 
 	case "vedettaCanary":
 		return s.runCanaryStage(ctx, exec, cfg)
@@ -683,6 +712,10 @@ func (s *Server) runBakeManifestStage(ctx context.Context, exec model.Execution,
 }
 
 func (s *Server) runVaporettoOp(ctx context.Context, exec model.Execution, opType string, cfg map[string]any) (map[string]any, model.ExecutionStatus, error) {
+	return s.runVaporettoOpWithStage(ctx, exec, "", opType, cfg)
+}
+
+func (s *Server) runVaporettoOpWithStage(ctx context.Context, exec model.Execution, stageID, opType string, cfg map[string]any) (map[string]any, model.ExecutionStatus, error) {
 	if opType == "deployManifest" {
 		cfg = applyDeployManifestArtifacts(exec, cfg)
 	}
@@ -718,14 +751,20 @@ func (s *Server) runVaporettoOp(ctx context.Context, exec model.Execution, opTyp
 		path = "/" + cp + "/ops"
 	}
 
+	s.appendStageLog(exec.ID, stageID, "INFO", fmt.Sprintf("Submitting Vaporetto operation %s to %s", opType, path), "")
 	var resp struct {
 		ID   string              `json:"id"`
 		Task model.VaporettoTask `json:"task"`
 	}
 	if err := s.vaporetto.DoJSON(ctx, http.MethodPost, path, ops, &resp); err != nil {
+		s.appendStageLog(exec.ID, stageID, "ERROR", fmt.Sprintf("Vaporetto %s failed: %v", opType, err), "")
 		return nil, model.StatusTerminal, fmt.Errorf("vaporetto %s failed: %w", opType, err)
 	}
+	for _, h := range resp.Task.History {
+		s.appendStageLog(exec.ID, stageID, "INFO", fmt.Sprintf("Vaporetto [%s] %s", h.Phase, h.Status), resp.ID)
+	}
 	if resp.Task.Status.Failed {
+		s.appendStageLog(exec.ID, stageID, "ERROR", fmt.Sprintf("Vaporetto task %s failed: %s", resp.ID, resp.Task.Status.Status), resp.ID)
 		return map[string]any{"vaporettoTaskId": resp.ID, "task": resp.Task}, model.StatusTerminal, fmt.Errorf("vaporetto task failed: %s", resp.Task.Status.Status)
 	}
 	return map[string]any{
