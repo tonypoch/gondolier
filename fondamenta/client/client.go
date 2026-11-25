@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"gondolier/fondamenta/tlsx"
 )
 
 // Client is a lightweight HTTP JSON client shared across Gondolier microservices.
@@ -16,15 +18,14 @@ type Client struct {
 	BaseURL    string
 	HTTPClient *http.Client
 	User       string
+	AuthToken  string
 }
 
-// New creates a new microservice HTTP client.
+// New creates a new microservice HTTP client configured with TLS/mTLS when GONDOLIER_TLS_* env vars are set.
 func New(baseURL string) *Client {
 	return &Client{
-		BaseURL: strings.TrimRight(baseURL, "/"),
-		HTTPClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		BaseURL:    strings.TrimRight(baseURL, "/"),
+		HTTPClient: tlsx.DefaultHTTPClient(30 * time.Second),
 	}
 }
 
@@ -55,6 +56,9 @@ func (c *Client) DoJSONWithHeaders(ctx context.Context, method, path string, in 
 	req.Header.Set("Accept", "application/json")
 	if c.User != "" {
 		req.Header.Set("X-GONDOLIER-USER", c.User)
+	}
+	if c.AuthToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.AuthToken)
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)

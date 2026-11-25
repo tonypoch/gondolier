@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gondolier/fondamenta/tlsx"
 )
 
 // Message represents a Server-Sent Event payload broadcast to connected clients.
@@ -118,7 +120,7 @@ func (b *Broker) RelayUpstream(ctx context.Context, streamURL string) {
 	if strings.TrimSpace(streamURL) == "" {
 		return
 	}
-	cli := &http.Client{Timeout: 0}
+	cli := tlsx.DefaultHTTPClient(0)
 	for {
 		if ctx.Err() != nil {
 			return

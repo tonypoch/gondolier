@@ -29,6 +29,14 @@ type Config struct {
 	ConsiglioEnabled       bool   `json:"consiglioEnabled"`
 	AuthEnabled            bool   `json:"authEnabled"`
 	AuthToken              string `json:"authToken,omitempty"`
+	TrustUserHeader        bool   `json:"trustUserHeader"`
+	AnonymousRole          string `json:"anonymousRole,omitempty"`
+	AuditRetentionDays     int    `json:"auditRetentionDays"`
+	CORSAllowedOrigins     string `json:"corsAllowedOrigins,omitempty"`
+	TLSCertFile            string `json:"tlsCertFile,omitempty"`
+	TLSKeyFile             string `json:"tlsKeyFile,omitempty"`
+	TLSCAFile              string `json:"tlsCaFile,omitempty"`
+	TLSClientAuth          string `json:"tlsClientAuth,omitempty"`
 	AncoraIntervalMs       int    `json:"ancoraIntervalMs"`
 	DockerRegistryURL      string `json:"dockerRegistryUrl,omitempty"`
 	DockerRegistryPullHost string `json:"dockerRegistryPullHost,omitempty"`
@@ -101,9 +109,17 @@ func Default() Config {
 		Host:                   host,
 		DataDir:                envStr("GONDOLIER_DATA_DIR", "./data"),
 		PostgresURL:            envStr("GONDOLIER_POSTGRES_URL", ""),
-		ConsiglioEnabled:       envBool("GONDOLIER_CONSIGLIO_ENABLED", false),
+		ConsiglioEnabled:       envBool("GONDOLIER_CONSIGLIO_ENABLED", true),
 		AuthEnabled:            envBool("GONDOLIER_AUTH_ENABLED", false),
 		AuthToken:              envStr("GONDOLIER_AUTH_TOKEN", ""),
+		TrustUserHeader:        envBool("GONDOLIER_TRUST_USER_HEADER", false),
+		AnonymousRole:          envStr("GONDOLIER_ANONYMOUS_ROLE", ""),
+		AuditRetentionDays:     envInt("GONDOLIER_AUDIT_RETENTION_DAYS", 30),
+		CORSAllowedOrigins:     envStr("GONDOLIER_CORS_ALLOWED_ORIGINS", ""),
+		TLSCertFile:            envStr("GONDOLIER_TLS_CERT_FILE", ""),
+		TLSKeyFile:             envStr("GONDOLIER_TLS_KEY_FILE", ""),
+		TLSCAFile:              envStr("GONDOLIER_TLS_CA_FILE", ""),
+		TLSClientAuth:          envStr("GONDOLIER_TLS_CLIENT_AUTH", "none"),
 		AncoraIntervalMs:       envInt("GONDOLIER_ANCORA_INTERVAL_MS", 5000),
 		DockerRegistryURL:      envStr("GONDOLIER_DOCKER_REGISTRY_URL", ""),
 		DockerRegistryPullHost: envStr("GONDOLIER_DOCKER_REGISTRY_PULL_HOST", ""),
@@ -137,24 +153,28 @@ func Default() Config {
 // ApplyHost sets Host and refreshes default service URLs (respecting explicit GONDOLIER_*_URL env vars).
 func (c *Config) ApplyHost(host string) {
 	c.Host = host
-	c.ArchivioURL = envStr("GONDOLIER_ARCHIVIO_URL", baseURL(host, c.Ports.Archivio))
-	c.VaporettoURL = envStr("GONDOLIER_VAPORETTO_URL", baseURL(host, c.Ports.Vaporetto))
-	c.DogeURL = envStr("GONDOLIER_DOGE_URL", baseURL(host, c.Ports.Doge))
-	c.DoganaURL = envStr("GONDOLIER_DOGANA_URL", baseURL(host, c.Ports.Dogana))
-	c.CampanileURL = envStr("GONDOLIER_CAMPANILE_URL", baseURL(host, c.Ports.Campanile))
-	c.ArsenaleURL = envStr("GONDOLIER_ARSENALE_URL", baseURL(host, c.Ports.Arsenale))
-	c.MuranoURL = envStr("GONDOLIER_MURANO_URL", baseURL(host, c.Ports.Murano))
-	c.ConsiglioURL = envStr("GONDOLIER_CONSIGLIO_URL", baseURL(host, c.Ports.Consiglio))
-	c.VedettaURL = envStr("GONDOLIER_VEDETTA_URL", baseURL(host, c.Ports.Vedetta))
-	c.AncoraURL = envStr("GONDOLIER_ANCORA_URL", baseURL(host, c.Ports.Ancora))
-	c.PiazzaURL = envStr("GONDOLIER_PIAZZA_URL", baseURL(host, c.Ports.Piazza))
+	scheme := "http"
+	if c.TLSCertFile != "" && c.TLSKeyFile != "" {
+		scheme = "https"
+	}
+	c.ArchivioURL = envStr("GONDOLIER_ARCHIVIO_URL", baseURL(scheme, host, c.Ports.Archivio))
+	c.VaporettoURL = envStr("GONDOLIER_VAPORETTO_URL", baseURL(scheme, host, c.Ports.Vaporetto))
+	c.DogeURL = envStr("GONDOLIER_DOGE_URL", baseURL(scheme, host, c.Ports.Doge))
+	c.DoganaURL = envStr("GONDOLIER_DOGANA_URL", baseURL(scheme, host, c.Ports.Dogana))
+	c.CampanileURL = envStr("GONDOLIER_CAMPANILE_URL", baseURL(scheme, host, c.Ports.Campanile))
+	c.ArsenaleURL = envStr("GONDOLIER_ARSENALE_URL", baseURL(scheme, host, c.Ports.Arsenale))
+	c.MuranoURL = envStr("GONDOLIER_MURANO_URL", baseURL(scheme, host, c.Ports.Murano))
+	c.ConsiglioURL = envStr("GONDOLIER_CONSIGLIO_URL", baseURL(scheme, host, c.Ports.Consiglio))
+	c.VedettaURL = envStr("GONDOLIER_VEDETTA_URL", baseURL(scheme, host, c.Ports.Vedetta))
+	c.AncoraURL = envStr("GONDOLIER_ANCORA_URL", baseURL(scheme, host, c.Ports.Ancora))
+	c.PiazzaURL = envStr("GONDOLIER_PIAZZA_URL", baseURL(scheme, host, c.Ports.Piazza))
 }
 
-func baseURL(host string, port int) string {
+func baseURL(scheme, host string, port int) string {
 	if host == "" || host == "0.0.0.0" {
 		host = "127.0.0.1"
 	}
-	return "http://" + host + ":" + strconv.Itoa(port)
+	return scheme + "://" + host + ":" + strconv.Itoa(port)
 }
 
 func envStr(key, def string) string {

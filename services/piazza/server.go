@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gondolier/fondamenta/httpx"
+	"gondolier/fondamenta/tlsx"
 )
 
 //go:embed static/index.html
@@ -28,6 +29,7 @@ func New(doganaURL string) (*Server, error) {
 		return nil, err
 	}
 	proxy := httputil.NewSingleHostReverseProxy(u)
+	proxy.Transport = tlsx.DefaultTransport()
 	proxy.FlushInterval = -1
 	origDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
