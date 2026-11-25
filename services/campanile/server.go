@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -39,6 +40,7 @@ type Server struct {
 	events        *storage.Store[model.Event]
 	notifications *storage.Store[NotificationRecord]
 	httpClient    *http.Client
+	limiter       *webhookLimiter
 
 	mu          sync.Mutex
 	lastCronMin string
@@ -68,6 +70,7 @@ func New(dataDir, archivioURL, dogeURL string) (*Server, error) {
 		events:        events,
 		notifications: notifs,
 		httpClient:    &http.Client{Timeout: 10 * time.Second},
+		limiter:       newWebhookLimiter(),
 		stopCh:        make(chan struct{}),
 		mux:           http.NewServeMux(),
 	}
@@ -100,6 +103,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /", s.handleEvent)
 	s.mux.HandleFunc("POST /webhooks/{type}/{source}", s.handleWebhook)
+	s.registerGitWebhookRoutes()
 	s.mux.HandleFunc("GET /events", s.handleListEvents)
 	s.mux.HandleFunc("GET /notifications", s.handleListNotifications)
 	s.mux.HandleFunc("POST /notifications", s.handleSendNotification)
@@ -167,6 +171,11 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) processEvent(ctx context.Context, ev model.Event) []string {
+	triggered, _ := s.processEventWithAuth(ctx, ev, nil)
+	return triggered
+}
+
+func (s *Server) processEventWithAuth(ctx context.Context, ev model.Event, verifySecret func(secret string) bool) ([]string, int) {
 	// 1. Handle Doge execution lifecycle notifications (doge:pipeline:starting/complete/failed).
 	if strings.HasPrefix(ev.Details.Type, "doge:pipeline:") {
 		s.dispatchExecutionNotifications(ctx, ev)
@@ -174,14 +183,15 @@ func (s *Server) processEvent(ctx context.Context, ev model.Event) []string {
 
 	// 2. Match pipeline triggers stored in Archivio.
 	if s.archivio.BaseURL == "" || s.doge.BaseURL == "" {
-		return nil
+		return nil, 0
 	}
 	var pipelines []model.Pipeline
 	if err := s.archivio.DoJSON(ctx, http.MethodGet, "/pipelines", nil, &pipelines); err != nil {
-		return nil
+		return nil, 0
 	}
 
 	var triggered []string
+	authFailed := 0
 	for _, p := range pipelines {
 		if p.Disabled {
 			continue
@@ -191,6 +201,14 @@ func (s *Server) processEvent(ctx context.Context, ev model.Event) []string {
 				continue
 			}
 			if matchesTrigger(trig, ev) {
+				if trig.SecretRef != "" && verifySecret != nil {
+					if sec := os.Getenv(trig.SecretRef); sec != "" {
+						if !verifySecret(sec) {
+							authFailed++
+							continue
+						}
+					}
+				}
 				execTrigger := trig
 				execTrigger.Payload = ev.Content
 				if proj, ok := ev.Content["project"].(map[string]any); ok {
@@ -203,6 +221,27 @@ func (s *Server) processEvent(ctx context.Context, ev model.Event) []string {
 				}
 				if repo, ok := ev.Content["repository"].(string); ok && repo != "" {
 					execTrigger.Repository = repo
+				}
+				if src, ok := ev.Content["provider"].(string); ok && src != "" {
+					execTrigger.Source = src
+				}
+				if proj, ok := ev.Content["project"].(string); ok && proj != "" {
+					execTrigger.Project = proj
+				}
+				if slug, ok := ev.Content["fullSlug"].(string); ok && slug != "" {
+					execTrigger.Slug = slug
+				}
+				if br, ok := ev.Content["branch"].(string); ok && br != "" {
+					execTrigger.Branch = br
+				}
+				if h, ok := ev.Content["hash"].(string); ok && h != "" {
+					execTrigger.Hash = h
+				}
+				if au, ok := ev.Content["author"].(string); ok && au != "" {
+					execTrigger.Author = au
+				}
+				if et, ok := ev.Content["eventType"].(string); ok && et != "" {
+					execTrigger.EventType = et
 				}
 				if rawArts, ok := ev.Content["artifacts"]; ok && rawArts != nil {
 					b, _ := json.Marshal(rawArts)
@@ -226,11 +265,14 @@ func (s *Server) processEvent(ctx context.Context, ev model.Event) []string {
 			}
 		}
 	}
-	return triggered
+	return triggered, authFailed
 }
 
 func matchesTrigger(t model.Trigger, ev model.Event) bool {
 	switch strings.ToLower(t.Type) {
+	case "git":
+		return matchesGitTrigger(t, ev)
+
 	case "webhook":
 		if ev.Details.Type != "webhook" && ev.Details.Type != "git" {
 			return false
