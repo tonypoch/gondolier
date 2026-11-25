@@ -1,7 +1,6 @@
 package campanile
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +26,8 @@ type NotificationRecord struct {
 	Event     string `json:"event"`
 	Message   string `json:"message"`
 	Status    string `json:"status"`
+	Error     string `json:"error,omitempty"`
+	Attempts  int    `json:"attempts,omitempty"`
 	Timestamp int64  `json:"timestamp"`
 }
 
@@ -41,6 +41,8 @@ type Server struct {
 	httpClient    *http.Client
 
 	mu          sync.Mutex
+	notifCfg    NotificationConfig
+	notifiers   map[string]Notifier
 	lastCronMin string
 	stopCh      chan struct{}
 	mux         *http.ServeMux
@@ -61,13 +63,17 @@ func New(dataDir, archivioURL, dogeURL string) (*Server, error) {
 		return nil, err
 	}
 
+	notifCfg := LoadNotificationConfigFromEnv()
+	httpCli := &http.Client{Timeout: 10 * time.Second}
 	s := &Server{
 		startedAt:     time.Now(),
 		archivio:      client.New(archivioURL),
 		doge:          client.New(dogeURL),
 		events:        events,
 		notifications: notifs,
-		httpClient:    &http.Client{Timeout: 10 * time.Second},
+		httpClient:    httpCli,
+		notifCfg:      notifCfg,
+		notifiers:     buildNotifiers(notifCfg, httpCli),
 		stopCh:        make(chan struct{}),
 		mux:           http.NewServeMux(),
 	}
@@ -103,6 +109,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /events", s.handleListEvents)
 	s.mux.HandleFunc("GET /notifications", s.handleListNotifications)
 	s.mux.HandleFunc("POST /notifications", s.handleSendNotification)
+	s.mux.HandleFunc("POST /notifications/test", s.handleTestNotification)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -167,8 +174,8 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) processEvent(ctx context.Context, ev model.Event) []string {
-	// 1. Handle Doge execution lifecycle notifications (doge:pipeline:starting/complete/failed).
-	if strings.HasPrefix(ev.Details.Type, "doge:pipeline:") {
+	// 1. Handle Doge execution & stage lifecycle notifications (doge:pipeline:* and doge:stage:*).
+	if strings.HasPrefix(ev.Details.Type, "doge:pipeline:") || strings.HasPrefix(ev.Details.Type, "doge:stage:") {
 		s.dispatchExecutionNotifications(ctx, ev)
 	}
 
@@ -360,71 +367,6 @@ func (s *Server) evaluateCronTriggers(ctx context.Context, now time.Time) {
 	}
 }
 
-func (s *Server) dispatchExecutionNotifications(ctx context.Context, ev model.Event) {
-	eventKey := strings.TrimPrefix(ev.Details.Type, "doge:") // e.g. pipeline.complete
-	eventKey = strings.ReplaceAll(eventKey, ":", ".")
-
-	rawNotifs, ok := ev.Content["notifications"].([]any)
-	if !ok {
-		return
-	}
-	app, _ := ev.Content["application"].(string)
-	name, _ := ev.Content["name"].(string)
-	status, _ := ev.Content["status"].(string)
-	execID, _ := ev.Content["executionId"].(string)
-
-	for _, item := range rawNotifs {
-		b, _ := json.Marshal(item)
-		var n model.Notification
-		if err := json.Unmarshal(b, &n); err != nil {
-			continue
-		}
-		if len(n.When) > 0 && !slices.Contains(n.When, eventKey) {
-			continue
-		}
-		msg := fmt.Sprintf("[Gondolier] %s / %s -> %s (execution=%s)", app, name, status, execID)
-		if custom := n.Message[eventKey]; custom != "" {
-			msg = custom
-		}
-		s.sendNotification(ctx, n.Type, n.Address, eventKey, msg)
-	}
-}
-
-func (s *Server) sendNotification(ctx context.Context, typ, address, eventKey, message string) NotificationRecord {
-	rec := NotificationRecord{
-		ID:        httpx.NewID(),
-		Type:      typ,
-		Address:   address,
-		Event:     eventKey,
-		Message:   message,
-		Status:    "SENT",
-		Timestamp: model.NowMillis(),
-	}
-
-	if (typ == "webhook" || typ == "slack") && (strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://")) {
-		payload, _ := json.Marshal(map[string]any{
-			"text":    message,
-			"event":   eventKey,
-			"source":  "gondolier-campanile",
-			"message": message,
-		})
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(payload))
-		if err == nil {
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := s.httpClient.Do(req)
-			if err != nil {
-				rec.Status = "FAILED: " + err.Error()
-			} else {
-				_ = resp.Body.Close()
-				rec.Status = fmt.Sprintf("HTTP_%d", resp.StatusCode)
-			}
-		}
-	}
-
-	_ = s.notifications.PutNoHistory(rec.ID, rec)
-	return rec
-}
-
 func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, s.events.List())
 }
@@ -435,15 +377,30 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleSendNotification(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Type    string `json:"type"`
-		Address string `json:"address"`
-		Event   string `json:"event"`
-		Message string `json:"message"`
+		Type          string `json:"type"`
+		Address       string `json:"address"`
+		ChatID        string `json:"chatId"`
+		WebhookURL    string `json:"webhookUrl"`
+		WebhookURLRef string `json:"webhookUrlRef"`
+		Event         string `json:"event"`
+		Message       string `json:"message"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rec := s.sendNotification(r.Context(), req.Type, req.Address, req.Event, req.Message)
+	msg := RenderedMessage{
+		Event:   req.Event,
+		Subject: "[Gondolier] " + req.Event,
+		Text:    req.Message,
+		HTML:    buildHTMLMessage(RenderedMessage{Event: req.Event, Subject: "[Gondolier] " + req.Event, Text: req.Message}),
+	}
+	target := NotificationTarget{
+		Address:       req.Address,
+		ChatID:        req.ChatID,
+		WebhookURL:    req.WebhookURL,
+		WebhookURLRef: req.WebhookURLRef,
+	}
+	rec := s.dispatchSingleNotification(r.Context(), req.Type, target, msg)
 	httpx.WriteJSON(w, http.StatusOK, rec)
 }
