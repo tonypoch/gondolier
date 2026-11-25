@@ -14,15 +14,18 @@ import (
 
 // Server implements the Archivio persistent metadata service.
 type Server struct {
-	startedAt       time.Time
-	apps            *storage.Store[model.Application]
-	pipelines       *storage.Store[model.Pipeline]
-	projects        *storage.Store[model.Project]
-	serviceAccounts *storage.Store[model.ServiceAccount]
-	notifications   *storage.Store[[]model.Notification]
-	canaryConfigs   *storage.Store[model.CanaryConfig]
-	deliveries      *storage.Store[model.DeliveryConfig]
-	mux             *http.ServeMux
+	startedAt         time.Time
+	apps              *storage.Store[model.Application]
+	pipelines         *storage.Store[model.Pipeline]
+	projects          *storage.Store[model.Project]
+	serviceAccounts   *storage.Store[model.ServiceAccount]
+	notifications     *storage.Store[[]model.Notification]
+	canaryConfigs     *storage.Store[model.CanaryConfig]
+	deliveries        *storage.Store[model.DeliveryConfig]
+	pipelineTemplates *storage.Store[model.PipelineTemplate]
+	pipelineRepos     *storage.Store[model.PipelineRepository]
+	httpClient        *http.Client
+	mux               *http.ServeMux
 }
 
 // New creates a new Archivio server backed by dataDir (or in-memory if dataDir == "").
@@ -59,17 +62,28 @@ func New(dataDir string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	pipelineTemplates, err := storage.New[model.PipelineTemplate](dir, "pipeline_templates.json")
+	if err != nil {
+		return nil, err
+	}
+	pipelineRepos, err := storage.New[model.PipelineRepository](dir, "pipeline_repos.json")
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
-		startedAt:       time.Now(),
-		apps:            apps,
-		pipelines:       pipelines,
-		projects:        projects,
-		serviceAccounts: sa,
-		notifications:   notifs,
-		canaryConfigs:   canaries,
-		deliveries:      deliveries,
-		mux:             http.NewServeMux(),
+		startedAt:         time.Now(),
+		apps:              apps,
+		pipelines:         pipelines,
+		projects:          projects,
+		serviceAccounts:   sa,
+		notifications:     notifs,
+		canaryConfigs:     canaries,
+		deliveries:        deliveries,
+		pipelineTemplates: pipelineTemplates,
+		pipelineRepos:     pipelineRepos,
+		httpClient:        &http.Client{Timeout: 15 * time.Second},
+		mux:               http.NewServeMux(),
 	}
 	s.routes()
 	return s, nil
@@ -127,6 +141,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /deliveries", s.handleSaveDelivery)
 	s.mux.HandleFunc("GET /deliveries/{name}", s.handleGetDelivery)
 	s.mux.HandleFunc("DELETE /deliveries/{name}", s.handleDeleteDelivery)
+
+	s.registerGitTemplateRoutes()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -264,19 +280,29 @@ func (s *Server) handleSavePipeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Reuse existing ID if updating by application + name.
+	var existing model.Pipeline
+	var hasExisting bool
 	if p.ID == "" {
 		for _, ex := range s.pipelines.List() {
 			if strings.ToLower(ex.Application) == p.Application && ex.Name == p.Name {
 				p.ID = ex.ID
-				p.Version = ex.Version
+				existing = ex
+				hasExisting = true
 				break
 			}
 		}
+	} else if ex, ok := s.pipelines.Get(p.ID); ok {
+		existing = ex
+		hasExisting = true
+	}
+	if hasExisting && existing.ManagedBy == "git" && r.URL.Query().Get("force") != "true" {
+		httpx.WriteError(w, http.StatusConflict, "pipeline is managed by git; pass ?force=true to override")
+		return
 	}
 	if p.ID == "" {
 		p.ID = httpx.NewID()
-	} else if ex, ok := s.pipelines.Get(p.ID); ok {
-		p.Version = ex.Version
+	} else if hasExisting {
+		p.Version = existing.Version
 	}
 	p.Version++
 	p.UpdateTs = model.NowMillis()
