@@ -475,11 +475,13 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 		Email: verifier,
 		Exp:   time.Now().Add(10 * time.Minute).Unix(),
 	})
+	secureCookie := httpx.IsHTTPS(r) || (s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "")
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieState,
 		Value:    stateCookieVal,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secureCookie,
 		SameSite: http.SameSiteLaxMode,
 	})
 
@@ -606,14 +608,28 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{Name: cookieState, Value: "", Path: "/", MaxAge: -1})
+	secureCookie := httpx.IsHTTPS(r) || (s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "")
+	csrfToken := randomURLSafe(24)
+	http.SetCookie(w, &http.Cookie{Name: cookieState, Value: "", Path: "/", HttpOnly: true, Secure: secureCookie, MaxAge: -1})
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieSession,
 		Value:    sessToken,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secureCookie,
 		SameSite: http.SameSiteLaxMode,
 	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieCSRF,
+		Value:    csrfToken,
+		Path:     "/",
+		HttpOnly: false,
+		Secure:   secureCookie,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	r.Header.Set(httpx.HeaderUser, user)
+	s.recordAudit(r, groups, "GET /auth/oidc/callback", user, http.StatusOK, "login")
 
 	// If invoked via browser UI, redirect to root; if requested with Accept: application/json, return JSON.
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
@@ -630,11 +646,24 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	secureCookie := httpx.IsHTTPS(r) || (s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "")
+	s.recordAudit(r, nil, "POST /auth/logout", httpx.UserFromRequest(r), http.StatusOK, "logout")
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieSession,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secureCookie,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieCSRF,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: false,
+		Secure:   secureCookie,
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"loggedOut": true})

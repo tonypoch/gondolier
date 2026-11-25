@@ -115,6 +115,7 @@ func startTestCluster(t *testing.T, consiglioEnabled bool) *testCluster {
 
 	cfg := config.Config{
 		ConsiglioEnabled: consiglioEnabled,
+		TrustUserHeader:  true,
 		ArchivioURL:      f50URL,
 		VaporettoURL:     cdURL,
 		DogeURL:          dogeURL,

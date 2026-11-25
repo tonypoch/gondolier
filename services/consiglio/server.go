@@ -3,6 +3,7 @@ package consiglio
 import (
 	"context"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,7 +52,8 @@ func New(dataDir, archivioURL, vaporettoURL string) (*Server, error) {
 		_ = ur.PutNoHistory("admin", UserRoleMapping{User: "admin", Admin: true, Roles: []string{"admin", "developers", "ops"}})
 	}
 	if _, ok := ur.Get("anonymous"); !ok {
-		_ = ur.PutNoHistory("anonymous", UserRoleMapping{User: "anonymous", Admin: false, Roles: []string{"developers"}})
+		anon := defaultAnonymousMapping(os.Getenv("GONDOLIER_ANONYMOUS_ROLE"))
+		_ = ur.PutNoHistory("anonymous", anon)
 	}
 
 	s := &Server{
@@ -268,4 +270,24 @@ func (s *Server) handleCheckAccountAuth(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	httpx.WriteError(w, http.StatusForbidden, "user lacks "+string(verb)+" permission on account "+account)
+}
+
+func defaultAnonymousMapping(raw string) UserRoleMapping {
+	raw = strings.TrimSpace(raw)
+	if strings.EqualFold(raw, "admin") {
+		return UserRoleMapping{User: "anonymous", Admin: true, Roles: []string{"admin", "developers", "ops"}}
+	}
+	if strings.EqualFold(raw, "none") {
+		return UserRoleMapping{User: "anonymous", Admin: false, Roles: []string{}}
+	}
+	if raw != "" {
+		var roles []string
+		for _, p := range strings.Split(raw, ",") {
+			if r := strings.TrimSpace(p); r != "" {
+				roles = append(roles, r)
+			}
+		}
+		return UserRoleMapping{User: "anonymous", Admin: false, Roles: roles}
+	}
+	return UserRoleMapping{User: "anonymous", Admin: false, Roles: []string{"developers"}}
 }

@@ -2,9 +2,11 @@ package dogana
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,39 +19,46 @@ import (
 
 // Server implements the Dogana API Gateway aggregating all Gondolier microservices.
 type Server struct {
-	startedAt time.Time
-	cfg       config.Config
-	archivio  *client.Client
-	vaporetto *client.Client
-	doge      *client.Client
-	campanile *client.Client
-	arsenale  *client.Client
-	murano    *client.Client
-	consiglio *client.Client
-	vedetta   *client.Client
-	ancora    *client.Client
-	events    *sse.Broker
-	oidc      *oidcProvider
-	mux       *http.ServeMux
+	startedAt          time.Time
+	cfg                config.Config
+	archivio           *client.Client
+	vaporetto          *client.Client
+	doge               *client.Client
+	campanile          *client.Client
+	arsenale           *client.Client
+	murano             *client.Client
+	consiglio          *client.Client
+	vedetta            *client.Client
+	ancora             *client.Client
+	events             *sse.Broker
+	oidc               *oidcProvider
+	audit              *auditLogger
+	authLimiter        *httpx.RateLimiter
+	routePolicies      map[string]RoutePolicy
+	registeredPatterns []string
+	mux                *http.ServeMux
 }
 
 // New creates a new Dogana API Gateway server.
 func New(cfg config.Config) *Server {
 	s := &Server{
-		startedAt: time.Now(),
-		cfg:       cfg,
-		archivio:  client.New(cfg.ArchivioURL),
-		vaporetto: client.New(cfg.VaporettoURL),
-		doge:      client.New(cfg.DogeURL),
-		campanile: client.New(cfg.CampanileURL),
-		arsenale:  client.New(cfg.ArsenaleURL),
-		murano:    client.New(cfg.MuranoURL),
-		consiglio: client.New(cfg.ConsiglioURL),
-		vedetta:   client.New(cfg.VedettaURL),
-		ancora:    client.New(cfg.AncoraURL),
-		events:    sse.NewBroker(),
-		oidc:      newOIDCProvider(cfg),
-		mux:       http.NewServeMux(),
+		startedAt:     time.Now(),
+		cfg:           cfg,
+		archivio:      client.New(cfg.ArchivioURL),
+		vaporetto:     client.New(cfg.VaporettoURL),
+		doge:          client.New(cfg.DogeURL),
+		campanile:     client.New(cfg.CampanileURL),
+		arsenale:      client.New(cfg.ArsenaleURL),
+		murano:        client.New(cfg.MuranoURL),
+		consiglio:     client.New(cfg.ConsiglioURL),
+		vedetta:       client.New(cfg.VedettaURL),
+		ancora:        client.New(cfg.AncoraURL),
+		events:        sse.NewBroker(),
+		oidc:          newOIDCProvider(cfg),
+		audit:         newAuditLogger(cfg.DataDir, cfg.AuditRetentionDays),
+		authLimiter:   newAuthRateLimiter(),
+		routePolicies: make(map[string]RoutePolicy),
+		mux:           http.NewServeMux(),
 	}
 	s.routes()
 	return s
@@ -79,13 +88,29 @@ func isPublicDoganaPath(p string) bool {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Rate limit authentication endpoints (/auth/*).
+		if strings.HasPrefix(r.URL.Path, "/auth/") && r.URL.Path != "/auth/user" {
+			if ok, retryAfter := s.authLimiter.Allow(httpx.ClientIP(r)); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				s.recordAudit(r, nil, r.URL.Path, "", http.StatusTooManyRequests, "deny")
+				httpx.WriteError(w, http.StatusTooManyRequests, "too many authentication requests")
+				return
+			}
+		}
+
+		clientHeaderUser := strings.TrimSpace(r.Header.Get(httpx.HeaderUser))
+		resolvedUser := "anonymous"
 		authenticated := false
+		viaCookie := false
+		var sessRoles []string
 
 		// 1. Check signed OIDC browser session cookie if present.
 		if ck, err := r.Cookie(cookieSession); err == nil && ck.Value != "" {
 			if sess, vErr := s.oidc.verifySession(ck.Value); vErr == nil && sess.User != "" {
-				r.Header.Set(httpx.HeaderUser, sess.User)
+				resolvedUser = sess.User
+				sessRoles = sess.Groups
 				authenticated = true
+				viaCookie = true
 			}
 		}
 
@@ -93,27 +118,84 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		authz := r.Header.Get("Authorization")
 		if strings.HasPrefix(authz, "Bearer ") {
 			bearer := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
-			if s.cfg.AuthToken != "" && bearer == s.cfg.AuthToken {
+			if s.cfg.AuthToken != "" && subtle.ConstantTimeCompare([]byte(bearer), []byte(s.cfg.AuthToken)) == 1 {
 				authenticated = true
+				viaCookie = false
+				if clientHeaderUser != "" {
+					resolvedUser = clientHeaderUser
+				} else {
+					resolvedUser = "admin"
+				}
 			} else if s.cfg.OIDCEnabled && strings.Count(bearer, ".") == 2 {
 				claims, err := s.oidc.verifyIDToken(r.Context(), bearer)
 				if err != nil {
+					r.Header.Set(httpx.HeaderUser, "anonymous")
+					s.recordAudit(r, nil, r.URL.Path, "", http.StatusUnauthorized, "deny")
 					httpx.WriteError(w, http.StatusUnauthorized, "invalid OIDC Bearer JWT: "+err.Error())
 					return
 				}
 				user, _, groups := extractIdentityAndGroups(claims, s.cfg.OIDCGroupsClaim)
 				isAdmin := s.cfg.OIDCAdminGroup != "" && strings.Contains(","+strings.Join(groups, ",")+",", ","+s.cfg.OIDCAdminGroup+",")
 				s.syncOIDCUserToConsiglio(r.Context(), user, groups, isAdmin)
-				r.Header.Set(httpx.HeaderUser, user)
+				resolvedUser = user
+				sessRoles = groups
 				authenticated = true
+				viaCookie = false
 			}
 		}
 
+		// 3. Check verified mTLS client certificate.
+		if !authenticated && r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
+			authenticated = true
+			viaCookie = false
+			if clientHeaderUser != "" {
+				resolvedUser = clientHeaderUser
+			} else if len(r.TLS.PeerCertificates) > 0 && r.TLS.PeerCertificates[0].Subject.CommonName != "" {
+				resolvedUser = r.TLS.PeerCertificates[0].Subject.CommonName
+			}
+		}
+
+		// 4. Explicit opt-in trust for X-GONDOLIER-USER header (dev/proxy mode only).
+		if !authenticated && s.cfg.TrustUserHeader && clientHeaderUser != "" {
+			resolvedUser = clientHeaderUser
+		}
+
+		// Always overwrite X-GONDOLIER-USER so untrusted client-supplied values are ignored.
+		r.Header.Set(httpx.HeaderUser, resolvedUser)
+
 		if s.cfg.AuthEnabled && !isPublicDoganaPath(r.URL.Path) && !authenticated {
+			s.recordAudit(r, nil, r.URL.Path, "", http.StatusUnauthorized, "deny")
 			httpx.WriteError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		next.ServeHTTP(w, r)
+
+		// CSRF protection for cookie-authenticated mutating requests.
+		if viaCookie && isMutatingMethod(r.Method) {
+			if err := checkCSRF(r); err != nil {
+				s.recordAudit(r, sessRoles, r.URL.Path, "", http.StatusForbidden, "deny")
+				httpx.WriteError(w, http.StatusForbidden, err.Error())
+				return
+			}
+		}
+
+		// Deny by default for any registered non-public route missing an authorization policy.
+		if !isPublicDoganaPath(r.URL.Path) {
+			if _, pattern := s.mux.Handler(r); pattern != "" {
+				if _, mapped := s.routePolicies[pattern]; !mapped {
+					s.recordAudit(r, sessRoles, pattern, "", http.StatusForbidden, "deny")
+					httpx.WriteError(w, http.StatusForbidden, "route has no authorization policy")
+					return
+				}
+			}
+		}
+
+		ctx := context.WithValue(r.Context(), authContextKey{}, reqAuthInfo{
+			user:          resolvedUser,
+			authenticated: authenticated,
+			viaCookie:     viaCookie,
+			roles:         sessRoles,
+		})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -128,98 +210,101 @@ func (s *Server) checkConsiglioApp(r *http.Request, app string, verb model.Autho
 
 func (s *Server) routes() {
 	// Health, Version, SSE Stream & OIDC Auth
-	s.mux.HandleFunc("GET /health", s.handleHealth)
-	s.mux.HandleFunc("GET /version", s.handleVersion)
-	s.mux.HandleFunc("GET /system/services", s.handleSystemServices)
-	s.mux.HandleFunc("GET /auth/user", s.handleAuthUser)
-	s.mux.HandleFunc("GET /auth/oidc/config", s.handleOIDCConfig)
-	s.mux.HandleFunc("GET /auth/oidc/login", s.handleOIDCLogin)
-	s.mux.HandleFunc("GET /auth/oidc/callback", s.handleOIDCCallback)
-	s.mux.HandleFunc("POST /auth/logout", s.handleLogout)
-	s.mux.Handle("GET /stream", s.events)
+	s.handle("GET /health", RoutePolicy{Kind: PolicyPublic}, s.handleHealth)
+	s.handle("GET /version", RoutePolicy{Kind: PolicyPublic}, s.handleVersion)
+	s.handle("GET /system/services", RoutePolicy{Kind: PolicyAuthenticated}, s.handleSystemServices)
+	s.handle("GET /auth/user", RoutePolicy{Kind: PolicyAuthenticated}, s.handleAuthUser)
+	s.handle("GET /auth/oidc/config", RoutePolicy{Kind: PolicyPublic}, s.handleOIDCConfig)
+	s.handle("GET /auth/oidc/login", RoutePolicy{Kind: PolicyPublic}, s.handleOIDCLogin)
+	s.handle("GET /auth/oidc/callback", RoutePolicy{Kind: PolicyPublic}, s.handleOIDCCallback)
+	s.handle("POST /auth/logout", RoutePolicy{Kind: PolicyPublic}, s.handleLogout)
+	s.handleHandler("GET /stream", RoutePolicy{Kind: PolicyAuthenticated}, s.events)
+
+	// Audit Log (Admin only)
+	s.handle("GET /audit", RoutePolicy{Kind: PolicyAdmin}, s.handleListAudit)
 
 	// Applications (Archivio + Vaporetto)
-	s.mux.HandleFunc("GET /applications", s.handleListApplications)
-	s.mux.HandleFunc("POST /applications", s.handleCreateApplication)
-	s.mux.HandleFunc("GET /applications/{app}", s.handleGetApplication)
-	s.mux.HandleFunc("DELETE /applications/{app}", s.handleDeleteApplication)
-	s.mux.HandleFunc("GET /applications/{app}/pipelineConfigs", s.handleAppPipelineConfigs)
-	s.mux.HandleFunc("GET /applications/{app}/pipelineConfigs/{name}", s.handleGetPipelineConfig)
-	s.mux.HandleFunc("GET /applications/{app}/pipelines", s.handleAppExecutions)
-	s.mux.HandleFunc("GET /applications/{app}/tasks", s.handleAppTasks)
-	s.mux.HandleFunc("GET /applications/{app}/clusters", s.handleAppClusters)
-	s.mux.HandleFunc("GET /applications/{app}/clusters/{account}/{cluster}", s.handleGetCluster)
-	s.mux.HandleFunc("GET /applications/{app}/serverGroups", s.handleAppServerGroups)
-	s.mux.HandleFunc("GET /applications/{app}/loadBalancers", s.handleAppLoadBalancers)
-	s.mux.HandleFunc("GET /applications/{app}/securityGroups", s.handleAppSecurityGroups)
+	s.handle("GET /applications", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListApplications)
+	s.handle("POST /applications", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, AppFromBody: "name"}, s.handleCreateApplication)
+	s.handle("GET /applications/{app}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleGetApplication)
+	s.handle("DELETE /applications/{app}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, AppParam: "app"}, s.handleDeleteApplication)
+	s.handle("GET /applications/{app}/pipelineConfigs", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleAppPipelineConfigs)
+	s.handle("GET /applications/{app}/pipelineConfigs/{name}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleGetPipelineConfig)
+	s.handle("GET /applications/{app}/pipelines", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleAppExecutions)
+	s.handle("GET /applications/{app}/tasks", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleAppTasks)
+	s.handle("GET /applications/{app}/clusters", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleAppClusters)
+	s.handle("GET /applications/{app}/clusters/{account}/{cluster}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app", AccountParam: "account"}, s.handleGetCluster)
+	s.handle("GET /applications/{app}/serverGroups", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleAppServerGroups)
+	s.handle("GET /applications/{app}/loadBalancers", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleAppLoadBalancers)
+	s.handle("GET /applications/{app}/securityGroups", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleAppSecurityGroups)
 
 	// Pipelines & Executions (Archivio + Doge)
-	s.mux.HandleFunc("GET /pipelines", s.handleListAllExecutions)
-	s.mux.HandleFunc("POST /pipelines", s.handleSavePipeline)
-	s.mux.HandleFunc("DELETE /pipelines/{app}/{name}", s.handleDeletePipeline)
-	s.mux.HandleFunc("POST /pipelines/{app}/{pipelineName}", s.handleTriggerPipeline)
-	s.mux.HandleFunc("GET /pipelines/{id}", s.handleGetExecution)
-	s.mux.HandleFunc("PUT /pipelines/{id}/cancel", s.handleCancelExecution)
-	s.mux.HandleFunc("PUT /pipelines/{id}/pause", s.handlePauseExecution)
-	s.mux.HandleFunc("PUT /pipelines/{id}/resume", s.handleResumeExecution)
-	s.mux.HandleFunc("PATCH /pipelines/{id}/stages/{stageId}", s.handlePatchStage)
-	s.mux.HandleFunc("PUT /pipelines/{id}/stages/{stageId}/restart", s.handleRestartStage)
+	s.handle("GET /pipelines", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListAllExecutions)
+	s.handle("POST /pipelines", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, AppFromBody: "application"}, s.handleSavePipeline)
+	s.handle("DELETE /pipelines/{app}/{name}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, AppParam: "app"}, s.handleDeletePipeline)
+	s.handle("POST /pipelines/{app}/{pipelineName}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthExecute, AppParam: "app"}, s.handleTriggerPipeline)
+	s.handle("GET /pipelines/{id}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, ExecIDParam: "id"}, s.handleGetExecution)
+	s.handle("PUT /pipelines/{id}/cancel", RoutePolicy{Kind: PolicyApp, Verb: model.AuthExecute, ExecIDParam: "id"}, s.handleCancelExecution)
+	s.handle("PUT /pipelines/{id}/pause", RoutePolicy{Kind: PolicyApp, Verb: model.AuthExecute, ExecIDParam: "id"}, s.handlePauseExecution)
+	s.handle("PUT /pipelines/{id}/resume", RoutePolicy{Kind: PolicyApp, Verb: model.AuthExecute, ExecIDParam: "id"}, s.handleResumeExecution)
+	s.handle("PATCH /pipelines/{id}/stages/{stageId}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthExecute, ExecIDParam: "id"}, s.handlePatchStage)
+	s.handle("PUT /pipelines/{id}/stages/{stageId}/restart", RoutePolicy{Kind: PolicyApp, Verb: model.AuthExecute, ExecIDParam: "id"}, s.handleRestartStage)
 
 	// Tasks (Doge)
-	s.mux.HandleFunc("POST /tasks", s.handleCreateTask)
-	s.mux.HandleFunc("GET /tasks/{id}", s.handleGetTask)
+	s.handle("POST /tasks", RoutePolicy{Kind: PolicyAccount, Verb: model.AuthWrite, TaskPayload: true}, s.handleCreateTask)
+	s.handle("GET /tasks/{id}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleGetTask)
 
 	// Cloud Credentials, Infrastructure & Search (Vaporetto)
-	s.mux.HandleFunc("GET /credentials", s.handleListCredentials)
-	s.mux.HandleFunc("POST /credentials", s.handleUpsertCredential)
-	s.mux.HandleFunc("GET /serverGroups", s.handleAllServerGroups)
-	s.mux.HandleFunc("POST /ops", s.handleDirectOps)
-	s.mux.HandleFunc("GET /search", s.handleSearch)
+	s.handle("GET /credentials", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListCredentials)
+	s.handle("POST /credentials", RoutePolicy{Kind: PolicyAdmin}, s.handleUpsertCredential)
+	s.handle("GET /serverGroups", RoutePolicy{Kind: PolicyAuthenticated}, s.handleAllServerGroups)
+	s.handle("POST /ops", RoutePolicy{Kind: PolicyAccount, Verb: model.AuthWrite, OpsAccounts: true}, s.handleDirectOps)
+	s.handle("GET /search", RoutePolicy{Kind: PolicyAuthenticated}, s.handleSearch)
 
 	// Webhooks, Events & Notifications (Campanile)
-	s.mux.HandleFunc("POST /webhooks/{type}/{source}", s.handleWebhook)
-	s.mux.HandleFunc("GET /events", s.handleListEvents)
-	s.mux.HandleFunc("GET /notifications", s.handleListNotifications)
+	s.handle("POST /webhooks/{type}/{source}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleWebhook)
+	s.handle("GET /events", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListEvents)
+	s.handle("GET /notifications", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListNotifications)
 
 	// CI / Builds / Artifacts / Docker Registry (Arsenale)
-	s.mux.HandleFunc("GET /v2/builds", s.handleListMasters)
-	s.mux.HandleFunc("GET /masters", s.handleListMasters)
-	s.mux.HandleFunc("POST /masters/{master}/jobs/{job}", s.handleTriggerBuild)
-	s.mux.HandleFunc("GET /builds/all/{master}/{job}", s.handleListBuilds)
-	s.mux.HandleFunc("GET /artifacts", s.handleListArtifacts)
-	s.mux.HandleFunc("GET /dockerRegistry/accounts", s.handleListDockerRegistries)
-	s.mux.HandleFunc("POST /dockerRegistry/accounts", s.handleUpsertDockerRegistry)
-	s.mux.HandleFunc("DELETE /dockerRegistry/accounts/{name}", s.handleDeleteDockerRegistry)
-	s.mux.HandleFunc("GET /dockerRegistry/tags", s.handleListDockerTags)
-	s.mux.HandleFunc("POST /dockerRegistry/sync", s.handleSyncDockerRegistries)
+	s.handle("GET /v2/builds", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListMasters)
+	s.handle("GET /masters", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListMasters)
+	s.handle("POST /masters/{master}/jobs/{job}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleTriggerBuild)
+	s.handle("GET /builds/all/{master}/{job}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListBuilds)
+	s.handle("GET /artifacts", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListArtifacts)
+	s.handle("GET /dockerRegistry/accounts", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListDockerRegistries)
+	s.handle("POST /dockerRegistry/accounts", RoutePolicy{Kind: PolicyAdmin}, s.handleUpsertDockerRegistry)
+	s.handle("DELETE /dockerRegistry/accounts/{name}", RoutePolicy{Kind: PolicyAdmin}, s.handleDeleteDockerRegistry)
+	s.handle("GET /dockerRegistry/tags", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListDockerTags)
+	s.handle("POST /dockerRegistry/sync", RoutePolicy{Kind: PolicyAdmin}, s.handleSyncDockerRegistries)
 
 	// Bakery (Murano)
-	s.mux.HandleFunc("GET /bakeOptions", s.handleBakeOptions)
-	s.mux.HandleFunc("POST /bake/{region}", s.handleBake)
-	s.mux.HandleFunc("POST /bakeManifest/{type}", s.handleBakeManifest)
-	s.mux.HandleFunc("POST /kubernetes/sync", s.handleKubernetesSync)
+	s.handle("GET /bakeOptions", RoutePolicy{Kind: PolicyAuthenticated}, s.handleBakeOptions)
+	s.handle("POST /bake/{region}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleBake)
+	s.handle("POST /bakeManifest/{type}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleBakeManifest)
+	s.handle("POST /kubernetes/sync", RoutePolicy{Kind: PolicyAdmin}, s.handleKubernetesSync)
 
 	// Canary Analysis (Vedetta)
-	s.mux.HandleFunc("GET /v2/canaryConfig", s.handleListCanaryConfigs)
-	s.mux.HandleFunc("POST /v2/canaryConfig", s.handleSaveCanaryConfig)
-	s.mux.HandleFunc("POST /v2/canaries/canary", s.handleStartCanary)
-	s.mux.HandleFunc("GET /v2/canaries/canary/{id}", s.handleGetCanary)
-	s.mux.HandleFunc("GET /v2/canaries", s.handleListCanaries)
+	s.handle("GET /v2/canaryConfig", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListCanaryConfigs)
+	s.handle("POST /v2/canaryConfig", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, AppFromBody: "applications"}, s.handleSaveCanaryConfig)
+	s.handle("POST /v2/canaries/canary", RoutePolicy{Kind: PolicyApp, Verb: model.AuthExecute, AppFromBody: "application"}, s.handleStartCanary)
+	s.handle("GET /v2/canaries/canary/{id}", RoutePolicy{Kind: PolicyAuthenticated}, s.handleGetCanary)
+	s.handle("GET /v2/canaries", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListCanaries)
 
 	// Managed Delivery (Ancora)
-	s.mux.HandleFunc("GET /managed/delivery-configs", s.handleListDeliveries)
-	s.mux.HandleFunc("POST /managed/delivery-configs", s.handleUpsertDelivery)
-	s.mux.HandleFunc("GET /managed/application/{app}", s.handleManagedApp)
-	s.mux.HandleFunc("POST /managed/reconcile", s.handleManagedReconcile)
+	s.handle("GET /managed/delivery-configs", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListDeliveries)
+	s.handle("POST /managed/delivery-configs", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, AppFromBody: "application"}, s.handleUpsertDelivery)
+	s.handle("GET /managed/application/{app}", RoutePolicy{Kind: PolicyApp, Verb: model.AuthRead, AppParam: "app"}, s.handleManagedApp)
+	s.handle("POST /managed/reconcile", RoutePolicy{Kind: PolicyAdmin}, s.handleManagedReconcile)
 
-	// RBAC / Consiglio
-	s.mux.HandleFunc("GET /roles", s.handleListRoles)
-	s.mux.HandleFunc("PUT /roles/{user}", s.handleSetUserRoles)
-	s.mux.HandleFunc("POST /roles/sync", s.handleSyncRoles)
+	// RBAC / Consiglio (Admin only)
+	s.handle("GET /roles", RoutePolicy{Kind: PolicyAdmin}, s.handleListRoles)
+	s.handle("PUT /roles/{user}", RoutePolicy{Kind: PolicyAdmin}, s.handleSetUserRoles)
+	s.handle("POST /roles/sync", RoutePolicy{Kind: PolicyAdmin}, s.handleSyncRoles)
 
 	// Projects (Archivio)
-	s.mux.HandleFunc("GET /projects", s.handleListProjects)
-	s.mux.HandleFunc("POST /projects", s.handleSaveProject)
+	s.handle("GET /projects", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListProjects)
+	s.handle("POST /projects", RoutePolicy{Kind: PolicyApp, Verb: model.AuthWrite, ProjectsBody: true}, s.handleSaveProject)
 }
 
 func (s *Server) proxyJSON(w http.ResponseWriter, r *http.Request, cli *client.Client, method, path string) {
@@ -329,7 +414,27 @@ func (s *Server) handleAuthUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListApplications(w http.ResponseWriter, r *http.Request) {
-	s.proxyJSON(w, r, s.archivio, http.MethodGet, "/v2/applications")
+	if !s.cfg.ConsiglioEnabled || s.consiglio.BaseURL == "" {
+		s.proxyJSON(w, r, s.archivio, http.MethodGet, "/v2/applications")
+		return
+	}
+	var apps []model.Application
+	if err := s.archivio.DoJSON(r.Context(), http.MethodGet, "/v2/applications", nil, &apps); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	perm, err := s.fetchUserPermission(r.Context(), httpx.UserFromRequest(r))
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, apps)
+		return
+	}
+	filtered := make([]model.Application, 0, len(apps))
+	for _, a := range apps {
+		if canReadApp(perm, a.Name) {
+			filtered = append(filtered, a)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, filtered)
 }
 
 func (s *Server) handleCreateApplication(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +524,27 @@ func (s *Server) handleAppSecurityGroups(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListAllExecutions(w http.ResponseWriter, r *http.Request) {
-	s.proxyJSON(w, r, s.doge, http.MethodGet, "/pipelines")
+	if !s.cfg.ConsiglioEnabled || s.consiglio.BaseURL == "" {
+		s.proxyJSON(w, r, s.doge, http.MethodGet, "/pipelines")
+		return
+	}
+	var execs []model.Execution
+	if err := s.doge.DoJSON(r.Context(), http.MethodGet, "/pipelines", nil, &execs); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	perm, err := s.fetchUserPermission(r.Context(), httpx.UserFromRequest(r))
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, execs)
+		return
+	}
+	filtered := make([]model.Execution, 0, len(execs))
+	for _, ex := range execs {
+		if ex.Application == "" || canReadApp(perm, ex.Application) {
+			filtered = append(filtered, ex)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, filtered)
 }
 
 func (s *Server) handleSavePipeline(w http.ResponseWriter, r *http.Request) {
@@ -531,7 +656,27 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListCredentials(w http.ResponseWriter, r *http.Request) {
-	s.proxyJSON(w, r, s.vaporetto, http.MethodGet, "/credentials")
+	if !s.cfg.ConsiglioEnabled || s.consiglio.BaseURL == "" {
+		s.proxyJSON(w, r, s.vaporetto, http.MethodGet, "/credentials")
+		return
+	}
+	var accounts []model.Account
+	if err := s.vaporetto.DoJSON(r.Context(), http.MethodGet, "/credentials", nil, &accounts); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	perm, err := s.fetchUserPermission(r.Context(), httpx.UserFromRequest(r))
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, accounts)
+		return
+	}
+	filtered := make([]model.Account, 0, len(accounts))
+	for _, acc := range accounts {
+		if canReadAccount(perm, acc.Name) {
+			filtered = append(filtered, acc)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, filtered)
 }
 
 func (s *Server) handleUpsertCredential(w http.ResponseWriter, r *http.Request) {
@@ -539,7 +684,27 @@ func (s *Server) handleUpsertCredential(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAllServerGroups(w http.ResponseWriter, r *http.Request) {
-	s.proxyJSON(w, r, s.vaporetto, http.MethodGet, "/serverGroups")
+	if !s.cfg.ConsiglioEnabled || s.consiglio.BaseURL == "" {
+		s.proxyJSON(w, r, s.vaporetto, http.MethodGet, "/serverGroups")
+		return
+	}
+	var sgs []model.ServerGroup
+	if err := s.vaporetto.DoJSON(r.Context(), http.MethodGet, "/serverGroups", nil, &sgs); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	perm, err := s.fetchUserPermission(r.Context(), httpx.UserFromRequest(r))
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, sgs)
+		return
+	}
+	filtered := make([]model.ServerGroup, 0, len(sgs))
+	for _, sg := range sgs {
+		if sg.Application == "" || canReadApp(perm, sg.Application) {
+			filtered = append(filtered, sg)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, filtered)
 }
 
 func (s *Server) handleDirectOps(w http.ResponseWriter, r *http.Request) {
@@ -647,7 +812,27 @@ func (s *Server) handleListCanaries(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListDeliveries(w http.ResponseWriter, r *http.Request) {
-	s.proxyJSON(w, r, s.ancora, http.MethodGet, "/delivery-configs")
+	if !s.cfg.ConsiglioEnabled || s.consiglio.BaseURL == "" {
+		s.proxyJSON(w, r, s.ancora, http.MethodGet, "/delivery-configs")
+		return
+	}
+	var cfgs []model.DeliveryConfig
+	if err := s.ancora.DoJSON(r.Context(), http.MethodGet, "/delivery-configs", nil, &cfgs); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	perm, err := s.fetchUserPermission(r.Context(), httpx.UserFromRequest(r))
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, cfgs)
+		return
+	}
+	filtered := make([]model.DeliveryConfig, 0, len(cfgs))
+	for _, dc := range cfgs {
+		if dc.Application == "" || canReadApp(perm, dc.Application) {
+			filtered = append(filtered, dc)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, filtered)
 }
 
 func (s *Server) handleUpsertDelivery(w http.ResponseWriter, r *http.Request) {
