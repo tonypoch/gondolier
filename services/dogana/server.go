@@ -220,6 +220,8 @@ func (s *Server) routes() {
 	// Projects (Archivio)
 	s.mux.HandleFunc("GET /projects", s.handleListProjects)
 	s.mux.HandleFunc("POST /projects", s.handleSaveProject)
+
+	s.registerGitTemplateRoutes()
 }
 
 func (s *Server) proxyJSON(w http.ResponseWriter, r *http.Request, cli *client.Client, method, path string) {
@@ -235,8 +237,16 @@ func (s *Server) proxyJSON(w http.ResponseWriter, r *http.Request, cli *client.C
 			status = http.StatusNotFound
 		} else if strings.Contains(err.Error(), "returned 400") {
 			status = http.StatusBadRequest
+		} else if strings.Contains(err.Error(), "returned 401") {
+			status = http.StatusUnauthorized
 		} else if strings.Contains(err.Error(), "returned 403") {
 			status = http.StatusForbidden
+		} else if strings.Contains(err.Error(), "returned 409") {
+			status = http.StatusConflict
+		} else if strings.Contains(err.Error(), "returned 413") {
+			status = http.StatusRequestEntityTooLarge
+		} else if strings.Contains(err.Error(), "returned 429") {
+			status = http.StatusTooManyRequests
 		}
 		httpx.WriteError(w, status, err.Error())
 		return
@@ -434,8 +444,18 @@ func (s *Server) handleSavePipeline(w http.ResponseWriter, r *http.Request) {
 	}
 	var out model.Pipeline
 	headers := map[string]string{httpx.HeaderUser: httpx.UserFromRequest(r)}
-	if err := s.archivio.DoJSONWithHeaders(r.Context(), http.MethodPost, "/pipelines", p, &out, headers); err != nil {
-		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+	savePath := "/pipelines"
+	if r.URL.RawQuery != "" {
+		savePath += "?" + r.URL.RawQuery
+	}
+	if err := s.archivio.DoJSONWithHeaders(r.Context(), http.MethodPost, savePath, p, &out, headers); err != nil {
+		status := http.StatusBadGateway
+		if strings.Contains(err.Error(), "returned 409") {
+			status = http.StatusConflict
+		} else if strings.Contains(err.Error(), "returned 400") {
+			status = http.StatusBadRequest
+		}
+		httpx.WriteError(w, status, err.Error())
 		return
 	}
 	s.events.Publish("pipeline.saved", map[string]any{"application": out.Application, "name": out.Name})

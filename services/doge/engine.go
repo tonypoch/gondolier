@@ -523,7 +523,7 @@ func (s *Server) runStageLogic(
 		return s.runBakeStage(ctx, cfg)
 
 	case "bakeManifest":
-		return s.runBakeManifestStage(ctx, cfg)
+		return s.runBakeManifestStage(ctx, exec, cfg)
 
 	case "deploy", "createServerGroup":
 		return s.runVaporettoOp(ctx, exec, "createServerGroup", cfg)
@@ -622,7 +622,7 @@ func (s *Server) runBakeStage(ctx context.Context, cfg map[string]any) (map[stri
 	return out, model.StatusSucceeded, nil
 }
 
-func (s *Server) runBakeManifestStage(ctx context.Context, cfg map[string]any) (map[string]any, model.ExecutionStatus, error) {
+func (s *Server) runBakeManifestStage(ctx context.Context, exec model.Execution, cfg map[string]any) (map[string]any, model.ExecutionStatus, error) {
 	renderer := strVal(cfg, "templateRenderer", "HELM3")
 	req := model.ManifestBakeRequest{
 		TemplateRenderer: renderer,
@@ -638,6 +638,7 @@ func (s *Server) runBakeManifestStage(ctx context.Context, cfg map[string]any) (
 	if ov, ok := cfg["overrides"].(map[string]any); ok {
 		req.Overrides = ov
 	}
+	resolveBakeManifestArtifacts(exec, cfg, &req)
 	if rawFiles, ok := cfg["files"].(map[string]any); ok {
 		req.Files = make(map[string]string, len(rawFiles))
 		for k, v := range rawFiles {
@@ -655,6 +656,9 @@ func (s *Server) runBakeManifestStage(ctx context.Context, cfg map[string]any) (
 }
 
 func (s *Server) runVaporettoOp(ctx context.Context, exec model.Execution, opType string, cfg map[string]any) (map[string]any, model.ExecutionStatus, error) {
+	if opType == "deployManifest" {
+		cfg = applyDeployManifestArtifacts(exec, cfg)
+	}
 	payload := make(map[string]any, len(cfg)+1)
 	for k, v := range cfg {
 		payload[k] = v
@@ -848,6 +852,20 @@ func buildExprContext(exec model.Execution) map[string]any {
 		ref = r
 	}
 
+	eaLookup := map[string]any{}
+	for id, a := range exec.ResolvedExpectedArtifacts {
+		eaLookup[id] = artifactToMap(a)
+	}
+	if rawEA, ok := exec.Context["_expectedArtifacts"].(map[string]any); ok {
+		for k, v := range rawEA {
+			eaLookup[k] = v
+		}
+	}
+	tplVars := exec.TemplateVariables
+	if tplVars == nil {
+		tplVars = map[string]any{}
+	}
+
 	ctx := map[string]any{
 		"execution": map[string]any{
 			"id":          exec.ID,
@@ -855,9 +873,18 @@ func buildExprContext(exec model.Execution) map[string]any {
 			"name":        exec.Name,
 			"status":      string(exec.Status),
 		},
-		"parameters": params,
+		"parameters":        params,
+		"templateVariables": tplVars,
+		"expectedArtifacts": eaLookup,
 		"trigger": map[string]any{
 			"type":       exec.Trigger.Type,
+			"source":     exec.Trigger.Source,
+			"project":    exec.Trigger.Project,
+			"slug":       exec.Trigger.Slug,
+			"branch":     exec.Trigger.Branch,
+			"hash":       exec.Trigger.Hash,
+			"author":     exec.Trigger.Author,
+			"eventType":  exec.Trigger.EventType,
 			"user":       exec.Trigger.User,
 			"tag":        exec.Trigger.Tag,
 			"repository": exec.Trigger.Repository,

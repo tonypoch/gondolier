@@ -181,6 +181,75 @@ func runCLI(cfg config.Config, args []string) error {
 		}
 		return printJSON(out)
 
+	case "template":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: gondolier cli template <list|save|plan> ...")
+		}
+		switch args[1] {
+		case "list":
+			var out any
+			if err := c.DoJSON(ctx, http.MethodGet, "/pipelineTemplates", nil, &out); err != nil {
+				return err
+			}
+			return printJSON(out)
+		case "save":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: gondolier cli template save <file.json>")
+			}
+			raw, err := os.ReadFile(args[2])
+			if err != nil {
+				return err
+			}
+			var tpl model.PipelineTemplate
+			if err := json.Unmarshal(raw, &tpl); err != nil {
+				return err
+			}
+			var out any
+			if err := c.DoJSON(ctx, http.MethodPost, "/pipelineTemplates", tpl, &out); err != nil {
+				return err
+			}
+			return printJSON(out)
+		case "plan":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: gondolier cli template plan <file.json>")
+			}
+			raw, err := os.ReadFile(args[2])
+			if err != nil {
+				return err
+			}
+			var p model.Pipeline
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return err
+			}
+			var out any
+			if err := c.DoJSON(ctx, http.MethodPost, "/pipelineTemplates/plan", p, &out); err != nil {
+				return err
+			}
+			return printJSON(out)
+		}
+
+	case "repo":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: gondolier cli repo <list|sync> ...")
+		}
+		switch args[1] {
+		case "list":
+			var out any
+			if err := c.DoJSON(ctx, http.MethodGet, "/pipelineRepos", nil, &out); err != nil {
+				return err
+			}
+			return printJSON(out)
+		case "sync":
+			if len(args) < 3 {
+				return fmt.Errorf("usage: gondolier cli repo sync <repoId>")
+			}
+			var out any
+			if err := c.DoJSON(ctx, http.MethodPost, "/pipelineRepos/"+url.PathEscape(args[2])+"/sync", nil, &out); err != nil {
+				return err
+			}
+			return printJSON(out)
+		}
+
 	case "delivery":
 		if len(args) >= 2 && args[1] == "reconcile" {
 			var out any
@@ -213,6 +282,8 @@ func printCLIUsage() {
   gondolier cli health
   gondolier cli app <list|get|create|delete> ...
   gondolier cli pipeline <list|save|execute|status|approve|cancel> ...
+  gondolier cli template <list|save|plan> ...
+  gondolier cli repo <list|sync> ...
   gondolier cli cluster list [app]
   gondolier cli canary
   gondolier cli delivery [reconcile]`)
