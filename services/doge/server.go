@@ -46,6 +46,7 @@ type Server struct {
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
 	ctrlMu         sync.Mutex
+	logMu          sync.Mutex
 	controls       map[string]*execControl
 	mux            *http.ServeMux
 }
@@ -137,6 +138,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /pipelines/{id}/resume", s.handleResumeExecution)
 	s.mux.HandleFunc("PATCH /pipelines/{id}/stages/{stageId}", s.handlePatchStage)
 	s.mux.HandleFunc("PUT /pipelines/{id}/stages/{stageId}/restart", s.handleRestartStage)
+	s.registerStageLogRoutes()
 	s.mux.HandleFunc("GET /tasks/{id}", s.handleGetExecution)
 	s.mux.Handle("GET /stream", s.events)
 }
@@ -558,6 +560,7 @@ func (s *Server) handleRestartStage(w http.ResponseWriter, r *http.Request) {
 	ex.Canceled = false
 	ex.EndTime = 0
 	s.saveExec(ex)
+	s.appendStageLog(execID, stageID, "WARN", "Stage restart requested; retrying stage and downstream dependencies", "")
 
 	_, _ = storage.TryAcquireLease(context.Background(), "doge:exec:"+execID, s.instanceID, s.leaseTTL)
 	ctx, cancel := context.WithCancel(context.Background())

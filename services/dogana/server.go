@@ -180,6 +180,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /webhooks/{type}/{source}", s.handleWebhook)
 	s.mux.HandleFunc("GET /events", s.handleListEvents)
 	s.mux.HandleFunc("GET /notifications", s.handleListNotifications)
+	s.registerNotificationAndLogRoutes()
 
 	// CI / Builds / Artifacts / Docker Registry (Arsenale)
 	s.mux.HandleFunc("GET /v2/builds", s.handleListMasters)
