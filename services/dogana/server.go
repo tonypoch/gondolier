@@ -71,6 +71,11 @@ func (s *Server) StartRelay(ctx context.Context) {
 	}
 }
 
+// Close gracefully terminates all active SSE subscriber streams.
+func (s *Server) Close() {
+	s.events.Close()
+}
+
 // Handler returns the wrapped HTTP handler for Dogana.
 func (s *Server) Handler() http.Handler {
 	return httpx.Wrap("dogana", s.authMiddleware(s.mux))

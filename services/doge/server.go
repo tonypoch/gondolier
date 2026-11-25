@@ -94,6 +94,24 @@ func (s *Server) InstanceID() string {
 	return s.instanceID
 }
 
+// Close gracefully stops active SSE streams and releases execution leases so peer replicas can resume immediately.
+func (s *Server) Close() {
+	s.events.Close()
+	s.shutdownCancel()
+	s.ctrlMu.Lock()
+	ids := make([]string, 0, len(s.controls))
+	for id, ctrl := range s.controls {
+		ids = append(ids, id)
+		if ctrl != nil && ctrl.cancel != nil {
+			ctrl.cancel()
+		}
+	}
+	s.ctrlMu.Unlock()
+	for _, id := range ids {
+		storage.ReleaseLease(context.Background(), "doge:exec:"+id, s.instanceID)
+	}
+}
+
 // SetLeaseTTL overrides the distributed execution lease TTL (used in tests).
 func (s *Server) SetLeaseTTL(d time.Duration) {
 	if d > 0 {

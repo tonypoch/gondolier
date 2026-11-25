@@ -117,36 +117,9 @@ func Connect(ctx context.Context, dsn string, maxConns int) (*Pool, error) {
 	}
 }
 
-// EnsureSchema creates Gondolier's key-value, revision history, and distributed lease tables.
+// EnsureSchema applies all versioned Gondolier PostgreSQL schema migrations.
 func (p *Pool) EnsureSchema(ctx context.Context) error {
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS gondolier_kv (
-			namespace  TEXT NOT NULL,
-			item_key   TEXT NOT NULL,
-			payload    JSONB NOT NULL,
-			updated_at BIGINT NOT NULL,
-			PRIMARY KEY (namespace, item_key)
-		)`,
-		`CREATE TABLE IF NOT EXISTS gondolier_kv_history (
-			id         BIGSERIAL PRIMARY KEY,
-			namespace  TEXT NOT NULL,
-			item_key   TEXT NOT NULL,
-			payload    JSONB NOT NULL,
-			created_at BIGINT NOT NULL
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_gondolier_kv_hist_ns_key ON gondolier_kv_history (namespace, item_key, id DESC)`,
-		`CREATE TABLE IF NOT EXISTS gondolier_leases (
-			lease_key  TEXT PRIMARY KEY,
-			holder_id  TEXT NOT NULL,
-			expires_at BIGINT NOT NULL
-		)`,
-	}
-	for _, s := range stmts {
-		if _, err := p.Exec(ctx, s); err != nil {
-			return err
-		}
-	}
-	return nil
+	return p.ApplyMigrations(ctx)
 }
 
 // Close closes all pooled connections.

@@ -21,15 +21,25 @@ type Message struct {
 
 // Broker fans out real-time Server-Sent Events to subscribed HTTP clients.
 type Broker struct {
-	mu      sync.RWMutex
-	clients map[chan []byte]struct{}
+	mu        sync.RWMutex
+	clients   map[chan []byte]struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 // NewBroker creates a new SSE pub/sub broker.
 func NewBroker() *Broker {
 	return &Broker{
 		clients: make(map[chan []byte]struct{}),
+		closed:  make(chan struct{}),
 	}
+}
+
+// Close terminates all active SSE subscriber streams cleanly (useful during graceful HTTP shutdown).
+func (b *Broker) Close() {
+	b.closeOnce.Do(func() {
+		close(b.closed)
+	})
 }
 
 // Publish serializes and non-blockingly broadcasts an event to all active subscribers.
@@ -84,6 +94,12 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
+	select {
+	case <-b.closed:
+		return
+	default:
+	}
+
 	ch := make(chan []byte, 64)
 	b.mu.Lock()
 	b.clients[ch] = struct{}{}
@@ -103,6 +119,8 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
+		case <-b.closed:
+			return
 		case <-r.Context().Done():
 			return
 		case <-ping.C:

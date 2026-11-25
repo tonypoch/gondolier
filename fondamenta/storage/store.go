@@ -49,6 +49,16 @@ func SetPostgresPool(pool *postgres.Pool) {
 	pgMu.Unlock()
 }
 
+// ClosePostgres cleanly closes the shared PostgreSQL pool if initialized.
+func ClosePostgres() {
+	pgMu.Lock()
+	if globalPG != nil {
+		globalPG.Close()
+		globalPG = nil
+	}
+	pgMu.Unlock()
+}
+
 // PostgresActive returns true when shared PostgreSQL persistence is enabled.
 func PostgresActive() bool {
 	pgMu.RLock()

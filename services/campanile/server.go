@@ -36,6 +36,7 @@ type NotificationRecord struct {
 // Server implements the Campanile event bus, trigger matcher, cron scheduler, and notification dispatcher.
 type Server struct {
 	startedAt     time.Time
+	instanceID    string
 	archivio      *client.Client
 	doge          *client.Client
 	events        *storage.Store[model.Event]
@@ -68,8 +69,13 @@ func New(dataDir, archivioURL, dogeURL string) (*Server, error) {
 
 	notifCfg := LoadNotificationConfigFromEnv()
 	httpCli := netguard.NewClientFromEnv(notifCfg.TelegramBaseURL)
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "campanile"
+	}
 	s := &Server{
 		startedAt:     time.Now(),
+		instanceID:    host + "-" + httpx.NewID()[:8],
 		archivio:      client.New(archivioURL),
 		doge:          client.New(dogeURL),
 		events:        events,
@@ -382,6 +388,12 @@ func (s *Server) evaluateCronTriggers(ctx context.Context, now time.Time) {
 	}
 	s.lastCronMin = minuteKey
 	s.mu.Unlock()
+
+	// Acquire a distributed per-minute lease so multiple Campanile replicas do not fire cron triggers twice.
+	acquired, err := storage.TryAcquireLease(ctx, "campanile:cron:"+minuteKey, s.instanceID, 90*time.Second)
+	if err != nil || !acquired {
+		return
+	}
 
 	if s.archivio.BaseURL == "" || s.doge.BaseURL == "" {
 		return

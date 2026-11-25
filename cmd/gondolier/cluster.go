@@ -45,6 +45,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 		if err := storage.InitPostgres(ctx, cfg.PostgresURL); err != nil {
 			return fmt.Errorf("postgres init: %w", err)
 		}
+		defer storage.ClosePostgres()
 		slog.Info("connected shared PostgreSQL storage backend")
 	}
 
@@ -169,6 +170,8 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 
 	<-ctx.Done()
 	slog.Info("shutting down Gondolier services...")
+	ga.Close()
+	or.Close()
 	shutdownAll(running)
 	return nil
 }
@@ -181,12 +184,14 @@ func runSingleService(name string, cfg config.Config) error {
 		if err := storage.InitPostgres(ctx, cfg.PostgresURL); err != nil {
 			return fmt.Errorf("postgres init (%s): %w", name, err)
 		}
+		defer storage.ClosePostgres()
 		slog.Info("connected PostgreSQL storage backend", "service", name)
 	}
 
 	var (
 		port    int
 		handler http.Handler
+		closeFn func()
 		err     error
 	)
 
@@ -260,6 +265,7 @@ func runSingleService(name string, cfg config.Config) error {
 		err = e
 		if e == nil {
 			go s.StartRecoveryLoop(ctx, 1500*time.Millisecond)
+			closeFn = s.Close
 			handler = s.Handler()
 		}
 	case "ancora":
@@ -274,6 +280,7 @@ func runSingleService(name string, cfg config.Config) error {
 		port = cfg.Ports.Dogana
 		g := dogana.New(cfg)
 		go g.StartRelay(ctx)
+		closeFn = g.Close
 		handler = g.Handler()
 	case "piazza":
 		port = cfg.Ports.Piazza
@@ -307,6 +314,9 @@ func runSingleService(name string, cfg config.Config) error {
 
 	go func() {
 		<-ctx.Done()
+		if closeFn != nil {
+			closeFn()
+		}
 		sdCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sdCtx)
