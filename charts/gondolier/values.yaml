@@ -49,6 +49,17 @@ dockerRegistry:
   pullHost: ""
   pollIntervalSec: 5
 
+# Optional Git webhook secrets and repository API tokens (stored in a Kubernetes Secret)
+gitWebhooks:
+  enabled: false
+  githubSecret: ""
+  gitlabSecret: ""
+  bitbucketSecret: ""
+  webhookSecret: ""
+  githubToken: ""
+  gitlabToken: ""
+  bitbucketToken: ""
+
 # Optional in-cluster Prometheus server scraping /metrics from all Gondolier services for Vedetta
 prometheus:
   enabled: false
