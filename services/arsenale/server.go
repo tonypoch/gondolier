@@ -14,6 +14,7 @@ import (
 	"gondolier/fondamenta/client"
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/netguard"
 	"gondolier/fondamenta/storage"
 )
 
@@ -36,6 +37,7 @@ type Server struct {
 	mu             sync.Mutex
 	seqNums        map[string]int
 	seededAccounts map[string]bool
+	initRegURL     string
 	mux            *http.ServeMux
 }
 
@@ -74,7 +76,9 @@ func New(dataDir, campanileURL string, regInit ...RegistryInit) (*Server, error)
 	}
 
 	// Register default Docker Registry v2 account if configured via environment/init.
+	initRegURL := ""
 	if len(regInit) > 0 && strings.TrimSpace(regInit[0].Address) != "" {
+		initRegURL = strings.TrimRight(strings.TrimSpace(regInit[0].Address), "/")
 		_ = registries.PutNoHistory("default-registry", model.DockerRegistryAccount{
 			Name:          "default-registry",
 			Address:       regInit[0].Address,
@@ -101,6 +105,7 @@ func New(dataDir, campanileURL string, regInit ...RegistryInit) (*Server, error)
 		tags:           tags,
 		seqNums:        seq,
 		seededAccounts: make(map[string]bool),
+		initRegURL:     initRegURL,
 		mux:            http.NewServeMux(),
 	}
 	s.routes()
@@ -153,6 +158,12 @@ func (s *Server) handleAddMaster(w http.ResponseWriter, r *http.Request) {
 	if m.Name == "" {
 		httpx.WriteError(w, http.StatusBadRequest, "master name required")
 		return
+	}
+	if m.Address != "" {
+		if err := netguard.ValidateURL(m.Address); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if err := s.masters.PutNoHistory(m.Name, m); err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())

@@ -122,8 +122,11 @@ func TestHelmChartRendersCleanly(t *testing.T) {
 				"image":               map[string]any{"repository": "gondolier", "tag": "1.0.0", "pullPolicy": "IfNotPresent"},
 				"serviceAccount":      map[string]any{"create": true, "name": "", "annotations": map[string]any{}},
 				"rbac":                map[string]any{"create": true, "clusterWide": ha},
-				"globalConfig":        map[string]any{"consiglioEnabled": ha, "authEnabled": ha, "authToken": "tok", "ancoraIntervalMs": 5000},
-				"oidc":                map[string]any{"enabled": ha, "providerType": "oidc", "issuerUrl": "https://idp.local", "clientId": "gondolier", "redirectUrl": "", "scopes": "openid email groups", "groupsClaim": "groups", "adminGroup": "admin"},
+				"globalConfig":        map[string]any{"consiglioEnabled": true, "authEnabled": ha, "authToken": "tok", "sessionSecret": "sess-sec", "trustUserHeader": false, "anonymousRole": "", "auditRetentionDays": 30, "corsAllowedOrigins": "https://cd.local", "egressAllowCidrs": "", "egressAllowHosts": "", "ancoraIntervalMs": 5000},
+				"secrets":             map[string]any{"existingSecret": "", "gitWebhookSecret": "gh-sec", "smtpPassword": "smtp-pw", "telegramBotToken": "tg-tok"},
+				"externalSecrets":     map[string]any{"enabled": false, "refreshInterval": "1h", "secretStoreRef": map[string]any{"name": "vault-store", "kind": "ClusterSecretStore"}, "data": nil},
+				"tls":                 map[string]any{"enabled": ha, "clientAuth": "require", "existingSecret": "", "certManager": map[string]any{"enabled": ha, "issuerName": "", "issuerKind": "Issuer"}},
+				"oidc":                map[string]any{"enabled": ha, "providerType": "oidc", "issuerUrl": "https://idp.local", "clientId": "gondolier", "clientSecret": "oidc-sec", "redirectUrl": "", "scopes": "openid email groups", "groupsClaim": "groups", "adminGroup": "admin"},
 				"dockerRegistry":      map[string]any{"url": "http://registry:5000", "pullHost": "localhost:5111", "pollIntervalSec": 3},
 				"prometheus":          map[string]any{"enabled": ha, "image": "prom/prometheus:v2.55.1", "port": 9090, "scrapeInterval": "3s", "externalUrl": ""},
 				"postgresql":          map[string]any{"enabled": ha, "image": "postgres:16-alpine", "port": 5432, "database": "gondolier", "username": "gondolier", "password": "secret", "externalUrl": "", "persistence": map[string]any{"enabled": ha, "storageClass": "", "size": "5Gi"}},
@@ -141,12 +144,36 @@ func TestHelmChartRendersCleanly(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ctx  map[string]any
-		want string
+		want []string
 	}{
-		{"distributed-ha", makeValues("distributed", true), "prod-cd-gondolier-doge"},
-		{"monolith", makeValues("monolith", false), "app.kubernetes.io/component: monolith"},
+		{
+			"distributed-ha-tls",
+			makeValues("distributed", true),
+			[]string{
+				"prod-cd-gondolier-doge",
+				"runAsNonRoot: true",
+				"readOnlyRootFilesystem: true",
+				"type: RuntimeDefault",
+				"GONDOLIER_OIDC_CLIENT_SECRET",
+				"GONDOLIER_TLS_CERT_FILE",
+				"kind: Certificate",
+				"https://prod-cd-gondolier-archivio:7104",
+				"scheme: HTTPS",
+				"prod-cd-gondolier-edge-ingress",
+			},
+		},
+		{
+			"monolith",
+			makeValues("monolith", false),
+			[]string{
+				"app.kubernetes.io/component: monolith",
+				"runAsNonRoot: true",
+				"readOnlyRootFilesystem: true",
+			},
+		},
 	} {
 		var rendered strings.Builder
+		var configMapRendered string
 		for _, f := range files {
 			base := filepath.Base(f)
 			if strings.HasPrefix(base, "_") {
@@ -156,10 +183,49 @@ func TestHelmChartRendersCleanly(t *testing.T) {
 			if err := tmpl.ExecuteTemplate(&buf, base, tc.ctx); err != nil {
 				t.Fatalf("[%s] execute %s failed: %v", tc.name, base, err)
 			}
+			if base == "configmap.yaml" {
+				configMapRendered = buf.String()
+			}
 			rendered.WriteString(buf.String())
 		}
-		if !strings.Contains(rendered.String(), tc.want) {
-			t.Fatalf("[%s] expected rendered output to contain %q", tc.name, tc.want)
+		out := rendered.String()
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Fatalf("[%s] expected rendered output to contain %q", tc.name, w)
+			}
 		}
+		// Secrets must never appear in ConfigMap.
+		for _, forbidden := range []string{"GONDOLIER_AUTH_TOKEN", "GONDOLIER_OIDC_CLIENT_SECRET", "GONDOLIER_SESSION_SECRET", "oidc-sec", "smtp-pw"} {
+			if strings.Contains(configMapRendered, forbidden) {
+				t.Fatalf("[%s] secret %q must not be rendered in ConfigMap", tc.name, forbidden)
+			}
+		}
+	}
+
+	// Verify ExternalSecret + existingSecret mode renders ExternalSecret and omits inline Secret.
+	extCtx := makeValues("distributed", true)
+	vals := extCtx["Values"].(map[string]any)
+	vals["externalSecrets"].(map[string]any)["enabled"] = true
+	vals["secrets"].(map[string]any)["existingSecret"] = "corp-gondolier-secrets"
+	vals["tls"].(map[string]any)["existingSecret"] = "corp-gondolier-tls"
+
+	var extBuf, secBuf, depBuf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&extBuf, "externalsecret.yaml", extCtx); err != nil {
+		t.Fatalf("externalsecret.yaml failed: %v", err)
+	}
+	if !strings.Contains(extBuf.String(), "kind: ExternalSecret") || !strings.Contains(extBuf.String(), "corp-gondolier-secrets") {
+		t.Fatalf("expected ExternalSecret targeting corp-gondolier-secrets, got:\n%s", extBuf.String())
+	}
+	if err := tmpl.ExecuteTemplate(&secBuf, "secret.yaml", extCtx); err != nil {
+		t.Fatalf("secret.yaml failed: %v", err)
+	}
+	if strings.TrimSpace(secBuf.String()) != "" {
+		t.Fatalf("expected secret.yaml to be empty when existingSecret/externalSecrets is enabled, got:\n%s", secBuf.String())
+	}
+	if err := tmpl.ExecuteTemplate(&depBuf, "deployments.yaml", extCtx); err != nil {
+		t.Fatalf("deployments.yaml failed: %v", err)
+	}
+	if !strings.Contains(depBuf.String(), "name: corp-gondolier-secrets") || !strings.Contains(depBuf.String(), "secretName: corp-gondolier-tls") {
+		t.Fatalf("expected deployments to reference existing secrets")
 	}
 }

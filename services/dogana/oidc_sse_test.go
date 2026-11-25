@@ -163,8 +163,12 @@ func TestOIDCAuthCodePKCEAndConsiglioGroupMapping(t *testing.T) {
 	}
 
 	// 4. Verify Clara can WRITE a pipeline to "core-payments" thanks to mapped "platform-sre" group!
+	// Cookie-authenticated mutating requests require either X-CSRF-Token or matching Origin header.
 	pBody, _ := json.Marshal(model.Pipeline{Name: "deploy-prod", Application: "core-payments"})
-	saveResp, err := browserCli.Post(doganaSrvURL+"/pipelines", "application/json", strings.NewReader(string(pBody)))
+	saveReq, _ := http.NewRequest(http.MethodPost, doganaSrvURL+"/pipelines", strings.NewReader(string(pBody)))
+	saveReq.Header.Set("Content-Type", "application/json")
+	saveReq.Header.Set("Origin", doganaSrvURL)
+	saveResp, err := browserCli.Do(saveReq)
 	if err != nil || saveResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected OIDC user with platform-sre group to save pipeline, got %v", saveResp.StatusCode)
 	}

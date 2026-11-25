@@ -116,3 +116,56 @@ Gondolier stores state in local JSON files by default. Set `GONDOLIER_POSTGRES_U
    ```bash
    make test
    ```
+
+---
+
+## 3. Security
+
+### 3.1 Security Architecture
+Gondolier enforces security controls across all microservices:
+
+- **Authorization (RBAC):** Dogana enforces an explicit permission policy on every route by default (`GONDOLIER_CONSIGLIO_ENABLED=true`). Unmapped non-public routes return `403 Forbidden`. List endpoints remove applications and cloud accounts that the user cannot read. Dogana ignores client-supplied `X-GONDOLIER-USER` headers unless the request comes from an authenticated OIDC session, a valid Bearer token, a verified mTLS peer certificate, or explicit `GONDOLIER_TRUST_USER_HEADER=true`.
+- **Audit Logging:** Dogana records all mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) and authentication events (login, logout, denied requests) to an append-only store (file or PostgreSQL) and to structured logs. Audit records exclude request bodies and secrets. Administrators query records with `GET /audit?app=<name>&user=<user>&since=<rfc3339-or-ms>`.
+- **SSRF and Egress Protection:** Outbound HTTP clients in Doge (`webhook` stage), Arsenale (Docker Registry v2 poller and build masters), and Vedetta (Prometheus queries) validate resolved IP addresses at socket connect time. Connections to loopback, link-local (including `169.254.169.254`), private, CGNAT, multicast, unspecified, and IPv6 equivalents fail by default. Only `http` and `https` schemes are allowed. Redirects are re-validated and capped.
+- **Service-to-Service TLS and mTLS:** Set `GONDOLIER_TLS_CERT_FILE`, `GONDOLIER_TLS_KEY_FILE`, and `GONDOLIER_TLS_CA_FILE` to serve HTTPS with TLS 1.2 minimum and automatic certificate hot-reload. Set `GONDOLIER_TLS_CLIENT_AUTH=require` to enforce mutual TLS between services. Single-binary `serve` mode uses plain HTTP by default.
+- **HTTP Hardening:** All services send `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Strict-Transport-Security` (over HTTPS). CORS allows only origins listed in `GONDOLIER_CORS_ALLOWED_ORIGINS` and never sends `*` with credentials. Cookie-authenticated mutating requests require either a matching `Origin` header or a double-submit `X-CSRF-Token` header matching the `gondolier_csrf` cookie. Authentication routes (`/auth/*`) enforce per-IP token-bucket rate limiting.
+
+### 3.2 Security Configuration Parameters
+Table 2 lists the environment variables that control platform security.
+
+| Environment Variable | Default | Description |
+| --- | --- | --- |
+| `GONDOLIER_CONSIGLIO_ENABLED` | `true` | Enforces RBAC route policies in Dogana through Consiglio. |
+| `GONDOLIER_AUTH_ENABLED` | `false` | Requires authentication on all non-public Dogana routes. |
+| `GONDOLIER_AUTH_TOKEN` | — | Static Bearer token for automation and CLI access (store in a Secret). |
+| `GONDOLIER_TRUST_USER_HEADER` | `false` | Trusts `X-GONDOLIER-USER` from unauthenticated callers. Use only behind a trusted proxy or in local development. |
+| `GONDOLIER_ANONYMOUS_ROLE` | `developers` | Role assigned to unauthenticated callers in Consiglio (`admin`, `none`, or comma-separated roles). |
+| `GONDOLIER_SESSION_SECRET` | — | HMAC signing key for OIDC session cookies (store in a Secret). |
+| `GONDOLIER_AUDIT_RETENTION_DAYS` | `30` | Number of days to keep audit records before automatic pruning. |
+| `GONDOLIER_CORS_ALLOWED_ORIGINS` | — | Comma-separated list of allowed CORS origins (for example `https://cd.example.com`). |
+| `GONDOLIER_MAX_BODY_BYTES` | `10485760` | Maximum HTTP request body size in bytes (10 MiB default). |
+| `GONDOLIER_AUTH_RATE_LIMIT` | `60` | Maximum requests per minute per client IP on `/auth/*` endpoints. |
+| `GONDOLIER_AUTH_RATE_BURST` | `20` | Burst capacity for `/auth/*` token-bucket rate limiting. |
+| `GONDOLIER_EGRESS_ALLOW_CIDRS` | — | Comma-separated CIDR blocks permitted for outbound webhook, registry, or Prometheus calls. |
+| `GONDOLIER_EGRESS_ALLOW_HOSTS` | — | Comma-separated hostnames (or `*.domain`) permitted for outbound egress calls. |
+| `GONDOLIER_TLS_CERT_FILE` | — | Path to the PEM-encoded TLS server/client certificate (hot-reloaded on change). |
+| `GONDOLIER_TLS_KEY_FILE` | — | Path to the PEM-encoded TLS private key (hot-reloaded on change). |
+| `GONDOLIER_TLS_CA_FILE` | — | Path to the PEM-encoded CA bundle used to verify peer and server certificates. |
+| `GONDOLIER_TLS_CLIENT_AUTH` | `none` | Client certificate verification mode: `none`, `request`, or `require`. |
+
+### 3.3 Enable TLS / mTLS in Docker Compose
+1. Generate a CA certificate and service certificates in a local `./certs` directory (`ca.crt`, `tls.crt`, `tls.key`).
+2. Mount `./certs:/etc/gondolier/tls:ro` into each service in an override Compose file.
+3. Set `GONDOLIER_TLS_CERT_FILE=/etc/gondolier/tls/tls.crt`, `GONDOLIER_TLS_KEY_FILE=/etc/gondolier/tls/tls.key`, `GONDOLIER_TLS_CA_FILE=/etc/gondolier/tls/ca.crt`, and `GONDOLIER_TLS_CLIENT_AUTH=require`.
+4. Change all `GONDOLIER_*_URL` environment variables to `https://` endpoints.
+
+### 3.4 Production Hardening Checklist
+1. Set `globalConfig.authEnabled=true` and `globalConfig.consiglioEnabled=true` in Helm values.
+2. Keep `globalConfig.trustUserHeader=false` and set `globalConfig.anonymousRole=none`.
+3. Configure OIDC SSO and store `GONDOLIER_OIDC_CLIENT_SECRET`, `GONDOLIER_SESSION_SECRET`, and `GONDOLIER_AUTH_TOKEN` in Kubernetes Secrets or an `ExternalSecret` (`externalSecrets.enabled=true`).
+4. Set `globalConfig.corsAllowedOrigins` to your exact Piazza UI origin.
+5. Enable service-to-service mTLS (`tls.enabled=true`, `tls.clientAuth=require`, `tls.certManager.enabled=true` or `tls.existingSecret`).
+6. Enable Kubernetes NetworkPolicy (`networkPolicy.enabled=true`) so only Piazza and Dogana accept external ingress.
+7. Run pods as non-root with a read-only root filesystem, `RuntimeDefault` seccomp profile, and all Linux capabilities dropped (enabled by default in the Helm chart).
+8. Restrict outbound egress by keeping `GONDOLIER_EGRESS_ALLOW_CIDRS` and `GONDOLIER_EGRESS_ALLOW_HOSTS` minimal.
+9. Review audit logs periodically via `GET /audit` or your centralized log collector.

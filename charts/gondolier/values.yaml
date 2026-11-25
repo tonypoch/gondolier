@@ -26,10 +26,43 @@ rbac:
 
 # Shared Gondolier platform settings injected via ConfigMap / Secret
 globalConfig:
-  consiglioEnabled: false
+  consiglioEnabled: true
   authEnabled: false
   authToken: ""
+  sessionSecret: ""
+  trustUserHeader: false
+  anonymousRole: ""
+  auditRetentionDays: 30
+  corsAllowedOrigins: ""
+  egressAllowCidrs: ""
+  egressAllowHosts: ""
   ancoraIntervalMs: 5000
+
+# Secrets management (all sensitive values live in Kubernetes Secrets, never ConfigMaps)
+secrets:
+  existingSecret: ""
+  gitWebhookSecret: ""
+  smtpPassword: ""
+  telegramBotToken: ""
+
+# Optional ExternalSecret (external-secrets.io/v1beta1)
+externalSecrets:
+  enabled: false
+  refreshInterval: "1h"
+  secretStoreRef:
+    name: ""
+    kind: ClusterSecretStore
+  data: []
+
+# Optional TLS / mTLS for service-to-service traffic
+tls:
+  enabled: false
+  clientAuth: require
+  existingSecret: ""
+  certManager:
+    enabled: false
+    issuerName: ""
+    issuerKind: Issuer
 
 # Optional OIDC / OAuth2 Single Sign-On settings for Dogana (Keycloak, Dex, Okta, GitHub)
 oidc:
@@ -197,7 +230,19 @@ networkPolicy:
   enabled: false
 
 podSecurityContext:
-  runAsNonRoot: false
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 nodeSelector: {}
 tolerations: []

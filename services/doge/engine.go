@@ -16,6 +16,7 @@ import (
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/metrics"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/netguard"
 	"gondolier/fondamenta/storage"
 )
 
@@ -576,7 +577,7 @@ func (s *Server) runWebhookStage(ctx context.Context, cfg map[string]any) (map[s
 			req.Header.Set(k, fmt.Sprintf("%v", v))
 		}
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := netguard.NewClientFromEnv().Do(req)
 	if err != nil {
 		return nil, model.StatusTerminal, fmt.Errorf("webhook call failed: %w", err)
 	}

@@ -16,6 +16,7 @@ import (
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/metrics"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/netguard"
 	"gondolier/fondamenta/storage"
 )
 
@@ -266,7 +267,7 @@ func (s *Server) collectMetrics(ctx context.Context, cfg model.CanaryConfig, req
 
 		promURL := s.resolvePrometheusURL(mc, req)
 		if promURL != "" {
-			if pair, err := fetchPrometheusPair(ctx, promURL, mc, req); err == nil && len(pair.Control) >= 2 && len(pair.Experiment) >= 2 {
+			if pair, err := s.fetchPrometheusPair(ctx, promURL, mc, req); err == nil && len(pair.Control) >= 2 && len(pair.Experiment) >= 2 {
 				out[mc.Name] = pair
 				sources[mc.Name] = "prometheus"
 				continue
@@ -297,7 +298,7 @@ func (s *Server) resolvePrometheusURL(mc model.CanaryMetricConfig, req model.Can
 	return ""
 }
 
-func fetchPrometheusPair(ctx context.Context, promURL string, mc model.CanaryMetricConfig, req model.CanaryExecutionRequest) (model.MetricPairData, error) {
+func (s *Server) fetchPrometheusPair(ctx context.Context, promURL string, mc model.CanaryMetricConfig, req model.CanaryExecutionRequest) (model.MetricPairData, error) {
 	scopeName := mc.ScopeName
 	if scopeName == "" {
 		scopeName = "default"
@@ -311,11 +312,11 @@ func fetchPrometheusPair(ctx context.Context, promURL string, mc model.CanaryMet
 	}
 	startUnix, endUnix := resolveTimeWindow(scopePair.ControlScope)
 
-	ctrl, err := queryPromSeries(ctx, promURL, ctrlQuery, startUnix, endUnix, stepSec)
+	ctrl, err := s.queryPromSeries(ctx, promURL, ctrlQuery, startUnix, endUnix, stepSec)
 	if err != nil {
 		return model.MetricPairData{}, err
 	}
-	exp, err := queryPromSeries(ctx, promURL, expQuery, startUnix, endUnix, stepSec)
+	exp, err := s.queryPromSeries(ctx, promURL, expQuery, startUnix, endUnix, stepSec)
 	if err != nil {
 		return model.MetricPairData{}, err
 	}
@@ -374,14 +375,20 @@ func resolveTimeWindow(sc model.CanaryScope) (int64, int64) {
 	return start, end
 }
 
-func queryPromSeries(ctx context.Context, promURL, query string, startUnix, endUnix int64, stepSec int) ([]float64, error) {
+func (s *Server) queryPromSeries(ctx context.Context, promURL, query string, startUnix, endUnix int64, stepSec int) ([]float64, error) {
 	u := fmt.Sprintf("%s/api/v1/query_range?query=%s&start=%d&end=%d&step=%d",
 		promURL, url.QueryEscape(query), startUnix, endUnix, stepSec)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	c := &http.Client{Timeout: 8 * time.Second}
+	var extraAllowed []string
+	if s.prometheusURL != "" && strings.EqualFold(strings.TrimRight(promURL, "/"), s.prometheusURL) {
+		extraAllowed = append(extraAllowed, s.prometheusURL)
+	}
+	ngCfg := netguard.ConfigFromEnv(extraAllowed...)
+	ngCfg.Timeout = 8 * time.Second
+	c := netguard.NewClient(ngCfg)
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err

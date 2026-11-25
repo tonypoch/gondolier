@@ -2,7 +2,6 @@ package arsenale
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 
 	"gondolier/fondamenta/metrics"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/netguard"
 )
 
 // StartPoller continuously polls all enabled Docker Registry v2 accounts for new tags/digests.
@@ -82,15 +82,14 @@ func (s *Server) pollSingleRegistry(ctx context.Context, acc model.DockerRegistr
 		pullHost = strings.TrimPrefix(strings.TrimPrefix(baseURL, "https://"), "http://")
 	}
 
-	httpCli := &http.Client{
-		Timeout: 8 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion:         tls.VersionTLS12,
-				InsecureSkipVerify: acc.Insecure,
-			},
-		},
+	var extraAllowed []string
+	if s.initRegURL != "" && strings.EqualFold(baseURL, s.initRegURL) {
+		extraAllowed = append(extraAllowed, s.initRegURL)
 	}
+	ngCfg := netguard.ConfigFromEnv(extraAllowed...)
+	ngCfg.Timeout = 8 * time.Second
+	ngCfg.InsecureSkipVerify = acc.Insecure
+	httpCli := netguard.NewClient(ngCfg)
 
 	repos := acc.Repositories
 	if len(repos) == 0 {

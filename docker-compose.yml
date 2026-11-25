@@ -160,6 +160,7 @@ services:
     command: ["service", "dogana"]
     environment:
       GONDOLIER_HOST: 0.0.0.0
+      GONDOLIER_TRUST_USER_HEADER: "true"
       GONDOLIER_ARCHIVIO_URL: http://archivio:7104
       GONDOLIER_VAPORETTO_URL: http://vaporetto:7103
       GONDOLIER_DOGE_URL: http://doge:7102

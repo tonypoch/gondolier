@@ -23,6 +23,7 @@ func runCLI(cfg config.Config, args []string) error {
 
 	c := client.New(cfg.DoganaURL)
 	c.User = "admin"
+	c.AuthToken = cfg.AuthToken
 	if u := os.Getenv("GONDOLIER_USER"); u != "" {
 		c.User = u
 	}
@@ -37,7 +38,7 @@ func runCLI(cfg config.Config, args []string) error {
 		return printJSON(out)
 
 	case "seed":
-		if err := seedDemoData(ctx, cfg.DoganaURL); err != nil {
+		if err := seedDemoData(ctx, cfg.DoganaURL, cfg.AuthToken); err != nil {
 			return err
 		}
 		fmt.Println(`{"seeded": true, "application": "gondolier-demo"}`)

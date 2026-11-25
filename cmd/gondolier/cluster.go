@@ -14,8 +14,10 @@ import (
 
 	"gondolier/fondamenta/client"
 	"gondolier/fondamenta/config"
+	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
 	"gondolier/fondamenta/storage"
+	"gondolier/fondamenta/tlsx"
 	"gondolier/services/ancora"
 	"gondolier/services/archivio"
 	"gondolier/services/arsenale"
@@ -125,10 +127,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 			shutdownAll(running)
 			return fmt.Errorf("listen %s (%s): %w", sp.name, addr, err)
 		}
-		srv := &http.Server{
-			Handler:           sp.handler,
-			ReadHeaderTimeout: 10 * time.Second,
-		}
+		srv := httpx.NewServer(addr, sp.handler)
 		running = append(running, runningService{name: sp.name, addr: addr, server: srv})
 		go func(name string, l net.Listener, s *http.Server) {
 			if err := s.Serve(l); err != nil && err != http.ErrServerClosed {
@@ -146,7 +145,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 	go ga.StartRelay(ctx)
 
 	if seedDemo {
-		if err := seedDemoData(ctx, cfg.DoganaURL); err != nil {
+		if err := seedDemoData(ctx, cfg.DoganaURL, cfg.AuthToken); err != nil {
 			slog.Warn("demo seed warning", "err", err)
 		}
 	}
@@ -178,7 +177,7 @@ func runSingleService(name string, cfg config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if cfg.PostgresURL != "" && name != "dogana" && name != "piazza" {
+	if cfg.PostgresURL != "" && name != "piazza" {
 		if err := storage.InitPostgres(ctx, cfg.PostgresURL); err != nil {
 			return fmt.Errorf("postgres init (%s): %w", name, err)
 		}
@@ -291,17 +290,35 @@ func runSingleService(name string, cfg config.Config) error {
 	}
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, port)
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
+	srv := httpx.NewServer(addr, handler)
+	tlsCfg := tlsx.Config{
+		CertFile:   cfg.TLSCertFile,
+		KeyFile:    cfg.TLSKeyFile,
+		CAFile:     cfg.TLSCAFile,
+		ClientAuth: cfg.TLSClientAuth,
 	}
+	if tlsCfg.Enabled() {
+		serverTLS, _, err := tlsx.ServerTLSConfig(tlsCfg)
+		if err != nil {
+			return fmt.Errorf("tls config (%s): %w", name, err)
+		}
+		srv.TLSConfig = serverTLS
+	}
+
 	go func() {
 		<-ctx.Done()
 		sdCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sdCtx)
 	}()
+
+	if srv.TLSConfig != nil {
+		slog.Info("starting Gondolier microservice with TLS", "service", name, "addr", addr, "clientAuth", tlsCfg.ClientAuth)
+		if err := srv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+			return err
+		}
+		return nil
+	}
 
 	slog.Info("starting Gondolier microservice", "service", name, "addr", addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -324,9 +341,12 @@ func shutdownAll(services []runningService) {
 	wg.Wait()
 }
 
-func seedDemoData(ctx context.Context, doganaURL string) error {
+func seedDemoData(ctx context.Context, doganaURL string, authToken ...string) error {
 	c := client.New(doganaURL)
 	c.User = "admin"
+	if len(authToken) > 0 && authToken[0] != "" {
+		c.AuthToken = authToken[0]
+	}
 
 	// 1. Seed Application
 	_ = c.DoJSON(ctx, http.MethodPost, "/applications", model.Application{
