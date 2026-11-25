@@ -152,6 +152,7 @@ type Pipeline struct {
 	Triggers             []Trigger         `json:"triggers,omitempty"`
 	Notifications        []Notification    `json:"notifications,omitempty"`
 	ExpectedArtifacts    []Artifact        `json:"expectedArtifacts,omitempty"`
+	RollbackOnFailure    bool              `json:"rollbackOnFailure,omitempty"`
 	Stages               []StageConfig     `json:"stages"`
 	UpdateTs             int64             `json:"updateTs"`
 	LastModifiedBy       string            `json:"lastModifiedBy,omitempty"`
@@ -212,6 +213,8 @@ type Execution struct {
 	Canceled           bool             `json:"canceled,omitempty"`
 	CanceledBy         string           `json:"canceledBy,omitempty"`
 	CancellationReason string           `json:"cancellationReason,omitempty"`
+	RolledBack         bool             `json:"rolledBack,omitempty"`
+	RollbackReason     string           `json:"rollbackReason,omitempty"`
 	Paused             *PausedDetails   `json:"paused,omitempty"`
 	Trigger            Trigger          `json:"trigger"`
 	Notifications      []Notification   `json:"notifications,omitempty"`
@@ -243,6 +246,8 @@ type StageExecution struct {
 	Type                 string          `json:"type"`
 	Name                 string          `json:"name"`
 	Status               ExecutionStatus `json:"status"`
+	SyntheticStageOwner  string          `json:"syntheticStageOwner,omitempty"`
+	ParentStageID        string          `json:"parentStageId,omitempty"`
 	StartTime            int64           `json:"startTime,omitempty"`
 	EndTime              int64           `json:"endTime,omitempty"`
 	Context              map[string]any  `json:"context"`

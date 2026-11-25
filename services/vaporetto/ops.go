@@ -28,10 +28,14 @@ func (s *Server) executeOperation(ctx context.Context, cloudProvider, opType str
 		return s.opToggleServerGroup(payload, false, task)
 	case "destroyServerGroup":
 		return s.opDestroyServerGroup(payload, task)
+	case "cutoverServerGroup":
+		return s.opCutoverServerGroup(payload, task)
 	case "rollbackCluster":
-		return s.opRollbackCluster(payload, task)
+		return s.opRollbackClusterEnhanced(payload, task)
 	case "deployManifest":
 		return s.opDeployManifest(ctx, payload, task)
+	case "undoRolloutManifest":
+		return s.opUndoRolloutManifest(ctx, payload, task)
 	case "scaleManifest":
 		return s.opScaleManifest(ctx, payload, task)
 	case "deleteManifest":
@@ -55,7 +59,12 @@ func (s *Server) opCreateServerGroup(ctx context.Context, cp string, p map[strin
 		cp = strVal(p, "cloudProvider", "local")
 	}
 	image := strVal(p, "image", strVal(p, "amiName", "gondolier/app:latest"))
-	strategy := strings.ToLower(strVal(p, "strategy", "none"))
+	strategy, err := validateServerGroupStrategy(strVal(p, "strategy", "none"))
+	if err != nil {
+		return err
+	}
+	startDisabled := boolVal(p, "startDisabled", false)
+	skipStrategy := boolVal(p, "skipStrategy", false)
 
 	clusterName := app
 	if stack != "" {
@@ -82,14 +91,19 @@ func (s *Server) opCreateServerGroup(ctx context.Context, cp string, p map[strin
 
 	s.mu.Lock()
 	existing := s.findClusterServerGroupsLocked(app, account, region, clusterName)
+	sort.Slice(existing, func(i, j int) bool { return existing[i].Sequence > existing[j].Sequence })
 	nextSeq := 0
-	for _, sg := range existing {
-		if sg.Sequence >= nextSeq {
-			nextSeq = sg.Sequence + 1
-		}
+	var prevName, prevVersion string
+	var prevDesired int
+	if len(existing) > 0 {
+		nextSeq = existing[0].Sequence + 1
+		prevName = existing[0].Name
+		prevVersion = fmt.Sprintf("v%03d", existing[0].Sequence)
+		prevDesired = existing[0].Capacity.Desired
 	}
 	sgName := fmt.Sprintf("%s-v%03d", clusterName, nextSeq)
-	instances := makeInstances(sgName, region, desired, false)
+	deployedVersion := fmt.Sprintf("v%03d", nextSeq)
+	instances := makeInstances(sgName, region, desired, startDisabled)
 
 	sg := model.ServerGroup{
 		Name:           sgName,
@@ -100,7 +114,7 @@ func (s *Server) opCreateServerGroup(ctx context.Context, cp string, p map[strin
 		CloudProvider:  cp,
 		Type:           cp,
 		Sequence:       nextSeq,
-		Disabled:       false,
+		Disabled:       startDisabled,
 		CreatedTime:    model.NowMillis(),
 		Image:          image,
 		Capacity:       model.Capacity{Min: minCap, Max: maxCap, Desired: desired},
@@ -108,32 +122,21 @@ func (s *Server) opCreateServerGroup(ctx context.Context, cp string, p map[strin
 		Instances:      instances,
 		LoadBalancers:  strSlice(p["loadBalancers"]),
 		SecurityGroups: strSlice(p["securityGroups"]),
-		Labels:         map[string]string{"app": app, "cluster": clusterName, "strategy": strategy},
+		Labels: map[string]string{
+			"app":                           app,
+			"cluster":                       clusterName,
+			"strategy":                      strategy,
+			"app.gondolier.io/version":      deployedVersion,
+			"gondolier.io/original-desired": strconv.Itoa(desired),
+		},
 	}
 
 	key := sgKey(account, region, sgName)
 	_ = s.serverGroups.PutNoHistory(key, sg)
-	s.appendHistory(task, "DEPLOY", fmt.Sprintf("Created server group %s (%d instances, image=%s)", sgName, desired, image))
+	s.appendHistory(task, "DEPLOY", fmt.Sprintf("Created server group %s (%d instances, image=%s, disabled=%v)", sgName, desired, image, startDisabled))
 
-	// Apply deployment strategy against prior server groups in the same cluster.
-	switch strategy {
-	case "redblack", "bluegreen":
-		for _, prev := range existing {
-			if !prev.Disabled {
-				prev.Disabled = true
-				for i := range prev.Instances {
-					prev.Instances[i].HealthState = "OutOfService"
-				}
-				prev.InstanceCounts = countInstances(prev.Instances)
-				_ = s.serverGroups.PutNoHistory(sgKey(prev.Account, prev.Region, prev.Name), prev)
-				s.appendHistory(task, "REDBLACK", fmt.Sprintf("Disabled previous server group %s", prev.Name))
-			}
-		}
-	case "highlander":
-		for _, prev := range existing {
-			_ = s.serverGroups.Delete(sgKey(prev.Account, prev.Region, prev.Name))
-			s.appendHistory(task, "HIGHLANDER", fmt.Sprintf("Destroyed previous server group %s", prev.Name))
-		}
+	if !skipStrategy {
+		s.applyServerGroupStrategyLocked(strategy, p, existing, task)
 	}
 	s.mu.Unlock()
 
@@ -141,6 +144,13 @@ func (s *Server) opCreateServerGroup(ctx context.Context, cp string, p map[strin
 		"serverGroupNameByRegion": map[string]string{region: sgName},
 		"serverGroupNames":        []string{fmt.Sprintf("%s:%s", region, sgName)},
 		"serverGroup":             sg,
+		"cluster":                 clusterName,
+		"account":                 account,
+		"region":                  region,
+		"deployedVersion":         deployedVersion,
+		"previousServerGroup":     prevName,
+		"previousVersion":         prevVersion,
+		"previousDesired":         prevDesired,
 	})
 	_ = ctx
 	return nil
@@ -275,8 +285,21 @@ func (s *Server) opDeployManifest(ctx context.Context, p map[string]any, task *m
 	app := strings.ToLower(strVal(p, "monikerApp", strVal(p, "application", "default")))
 	namespace := strVal(p, "namespaceOverride", strVal(p, "namespace", "default"))
 
+	tm, err := parseTrafficManagement(p)
+	if err != nil {
+		return err
+	}
+
 	// Direct Kubernetes API Server-Side Apply when live Kubernetes access is enabled.
 	if acc, ok := s.accounts.Get(account); ok && isLiveK8sAccount(acc) {
+		if tm.Enabled {
+			resObj, err := s.applyLiveManifestsWithTrafficManagement(ctx, acc, app, namespace, p, tm, task)
+			if err != nil {
+				return fmt.Errorf("kubernetes traffic-managed deploy failed: %w", err)
+			}
+			task.ResultObjects = append(task.ResultObjects, resObj)
+			return nil
+		}
 		deployedNames, err := s.applyLiveManifests(ctx, acc, app, namespace, p, task)
 		if err != nil {
 			return fmt.Errorf("kubernetes API apply failed: %w", err)
@@ -285,6 +308,15 @@ func (s *Server) opDeployManifest(ctx context.Context, p map[string]any, task *m
 			"manifestNamesByNamespace": map[string][]string{namespace: deployedNames},
 			"deployedManifests":        deployedNames,
 		})
+		return nil
+	}
+
+	if tm.Enabled {
+		resObj, err := s.deploySimulatedManifestWithTrafficManagement(account, app, namespace, p, tm, task)
+		if err != nil {
+			return err
+		}
+		task.ResultObjects = append(task.ResultObjects, resObj)
 		return nil
 	}
 

@@ -223,11 +223,13 @@ func EvalExpr(expr string, ctx map[string]any) (any, error) {
 }
 
 func resolvePath(root any, path string) (any, error) {
-	// Normalize bracket access like parameters['env'] to parameters.env
+	// Normalize bracket access like parameters['env'] or deployedServerGroups[0] to dot segments.
 	norm := strings.ReplaceAll(path, "['", ".")
 	norm = strings.ReplaceAll(norm, "']", "")
 	norm = strings.ReplaceAll(norm, `["`, ".")
 	norm = strings.ReplaceAll(norm, `"]`, "")
+	norm = strings.ReplaceAll(norm, "[", ".")
+	norm = strings.ReplaceAll(norm, "]", "")
 	norm = strings.TrimPrefix(norm, ".")
 
 	parts := strings.Split(norm, ".")
@@ -252,6 +254,24 @@ func resolvePath(root any, path string) (any, error) {
 				return nil, fmt.Errorf("key %q not found in path %q", part, path)
 			}
 			cur = v
+		case []any:
+			idx, err := strconv.Atoi(part)
+			if err != nil || idx < 0 || idx >= len(m) {
+				return nil, fmt.Errorf("index %q out of range in path %q", part, path)
+			}
+			cur = m[idx]
+		case []map[string]any:
+			idx, err := strconv.Atoi(part)
+			if err != nil || idx < 0 || idx >= len(m) {
+				return nil, fmt.Errorf("index %q out of range in path %q", part, path)
+			}
+			cur = m[idx]
+		case []string:
+			idx, err := strconv.Atoi(part)
+			if err != nil || idx < 0 || idx >= len(m) {
+				return nil, fmt.Errorf("index %q out of range in path %q", part, path)
+			}
+			cur = m[idx]
 		default:
 			return nil, fmt.Errorf("cannot traverse %q on %T", part, cur)
 		}
