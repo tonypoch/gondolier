@@ -404,3 +404,122 @@ func TestConsiglioRBACEnforcement(t *testing.T) {
 		t.Fatalf("expected bob WRITE on vault to succeed: %v", err)
 	}
 }
+
+func TestBlueGreenCanaryFailureAutoRollback(t *testing.T) {
+	tc := startTestCluster(t, false)
+	ctx := context.Background()
+	c := client.New(tc.doganaURL)
+	c.User = "admin"
+
+	// 1. Create application and seed initial v000 server group.
+	if err := c.DoJSON(ctx, http.MethodPost, "/applications", model.Application{
+		Name:  "payments-bg",
+		Email: "payments@gondolier.local",
+	}, nil); err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	seedOps := []map[string]map[string]any{
+		{"createServerGroup": {
+			"application": "payments-bg", "stack": "prod", "account": "local-dev",
+			"region": "us-east-1", "strategy": "none", "desired": 2, "image": "payments-bg:v1.0.0",
+		}},
+	}
+	if err := c.DoJSON(ctx, http.MethodPost, "/ops", seedOps, nil); err != nil {
+		t.Fatalf("seed v000: %v", err)
+	}
+
+	// 2. Create pipeline: Deploy Blue/Green (with rollback.onCanaryFailure) -> Vedetta Canary (configured to fail via degraded inlineMetrics).
+	pipe := model.Pipeline{
+		Name:        "BlueGreen Canary Rollback",
+		Application: "payments-bg",
+		Stages: []model.StageConfig{
+			{
+				RefID: "1", Type: "deploy", Name: "Deploy Blue/Green",
+				Config: map[string]any{
+					"stack": "prod", "account": "local-dev", "region": "us-east-1",
+					"strategy": "bluegreen", "desired": 2, "image": "payments-bg:v2.0.0-bad",
+					"rollback": map[string]any{"onCanaryFailure": true},
+				},
+			},
+			{
+				RefID: "2", RequisiteStageRefIds: []string{"1"}, Type: "vedettaCanary", Name: "Canary Gate",
+				Config: map[string]any{
+					"passThreshold":     75,
+					"marginalThreshold": 50,
+					"inlineCanaryConfig": map[string]any{
+						"name": "strict-error-canary",
+						"metrics": []map[string]any{
+							{
+								"name":   "http_5xx_rate",
+								"groups": []string{"errors"},
+								"analysisConfigurations": map[string]any{
+									"canary": map[string]any{"direction": "increase", "critical": true},
+								},
+							},
+						},
+						"classifier": map[string]any{"groupWeights": map[string]float64{"errors": 100}},
+						"judge":      map[string]any{"name": "MannWhitneyJudge-v1.0"},
+					},
+					"inlineMetrics": map[string]any{
+						"http_5xx_rate": map[string]any{
+							"control":    []float64{0.1, 0.12, 0.09, 0.11, 0.10, 0.12, 0.08, 0.11},
+							"experiment": []float64{15.0, 18.0, 20.0, 17.5, 19.0, 21.0, 16.5, 22.0},
+						},
+					},
+				},
+			},
+		},
+	}
+	if err := c.DoJSON(ctx, http.MethodPost, "/pipelines", pipe, &pipe); err != nil {
+		t.Fatalf("save pipeline: %v", err)
+	}
+
+	// 3. Trigger pipeline and wait for completion.
+	var trigResp map[string]any
+	if err := c.DoJSON(ctx, http.MethodPost, "/pipelines/payments-bg/BlueGreen%20Canary%20Rollback", model.Trigger{Type: "manual"}, &trigResp); err != nil {
+		t.Fatalf("trigger pipeline: %v", err)
+	}
+	execID := trigResp["id"].(string)
+
+	var finalExec model.Execution
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := c.DoJSON(ctx, http.MethodGet, "/pipelines/"+execID, nil, &finalExec); err == nil && finalExec.Status.IsComplete() {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if finalExec.Status != model.StatusTerminal {
+		t.Fatalf("expected execution TERMINAL after canary failure + rollback, got %s", finalExec.Status)
+	}
+	if !finalExec.RolledBack || finalExec.RollbackReason == "" {
+		t.Fatalf("expected rolledBack=true with reason, got rolledBack=%v reason=%q", finalExec.RolledBack, finalExec.RollbackReason)
+	}
+
+	// 4. Verify synthetic rollback stage is visible and SUCCEEDED.
+	foundRollbackStage := false
+	for _, st := range finalExec.Stages {
+		if st.Type == "rollback" && st.SyntheticStageOwner != "" && st.Status == model.StatusSucceeded {
+			foundRollbackStage = true
+		}
+	}
+	if !foundRollbackStage {
+		t.Fatalf("expected synthetic rollback stage SUCCEEDED, got stages=%+v", finalExec.Stages)
+	}
+
+	// 5. Verify previous server group (v000) is serving and bad group (v001) is disabled.
+	var sgs []model.ServerGroup
+	if err := c.DoJSON(ctx, http.MethodGet, "/applications/payments-bg/serverGroups", nil, &sgs); err != nil {
+		t.Fatalf("list serverGroups: %v", err)
+	}
+	byName := map[string]model.ServerGroup{}
+	for _, sg := range sgs {
+		byName[sg.Name] = sg
+	}
+	if byName["payments-bg-prod-v000"].Disabled {
+		t.Fatalf("expected payments-bg-prod-v000 to be serving after automatic rollback, got %+v", byName["payments-bg-prod-v000"])
+	}
+	if !byName["payments-bg-prod-v001"].Disabled {
+		t.Fatalf("expected payments-bg-prod-v001 to be disabled after automatic rollback, got %+v", byName["payments-bg-prod-v001"])
+	}
+}
