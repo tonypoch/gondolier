@@ -90,6 +90,11 @@ type Trigger struct {
 	Project            string            `json:"project,omitempty"`
 	Slug               string            `json:"slug,omitempty"`
 	Branch             string            `json:"branch,omitempty"`
+	Events             []string          `json:"events,omitempty"`
+	SecretRef          string            `json:"secretRef,omitempty"`
+	Hash               string            `json:"hash,omitempty"`
+	Author             string            `json:"author,omitempty"`
+	EventType          string            `json:"eventType,omitempty"`
 	Account            string            `json:"account,omitempty"`
 	Repository         string            `json:"repository,omitempty"`
 	Tag                string            `json:"tag,omitempty"`
@@ -139,24 +144,32 @@ type StageEnabled struct {
 
 // Pipeline represents a pipeline definition stored in Archivio.
 type Pipeline struct {
-	ID                   string            `json:"id"`
-	Name                 string            `json:"name"`
-	Application          string            `json:"application"`
-	Description          string            `json:"description,omitempty"`
-	Index                int               `json:"index,omitempty"`
-	Disabled             bool              `json:"disabled,omitempty"`
-	KeepWaitingPipelines bool              `json:"keepWaitingPipelines,omitempty"`
-	LimitConcurrent      bool              `json:"limitConcurrent,omitempty"`
-	MaxConcurrent        int               `json:"maxConcurrentExecutions,omitempty"`
-	ParameterConfig      []ParameterConfig `json:"parameterConfig,omitempty"`
-	Triggers             []Trigger         `json:"triggers,omitempty"`
-	Notifications        []Notification    `json:"notifications,omitempty"`
-	ExpectedArtifacts    []Artifact        `json:"expectedArtifacts,omitempty"`
-	RollbackOnFailure    bool              `json:"rollbackOnFailure,omitempty"`
-	Stages               []StageConfig     `json:"stages"`
-	UpdateTs             int64             `json:"updateTs"`
-	LastModifiedBy       string            `json:"lastModifiedBy,omitempty"`
-	Version              int               `json:"version,omitempty"`
+	ID                   string             `json:"id"`
+	Name                 string             `json:"name"`
+	Application          string             `json:"application"`
+	Description          string             `json:"description,omitempty"`
+	Index                int                `json:"index,omitempty"`
+	Disabled             bool               `json:"disabled,omitempty"`
+	KeepWaitingPipelines bool               `json:"keepWaitingPipelines,omitempty"`
+	LimitConcurrent      bool               `json:"limitConcurrent,omitempty"`
+	MaxConcurrent        int                `json:"maxConcurrentExecutions,omitempty"`
+	ParameterConfig      []ParameterConfig  `json:"parameterConfig,omitempty"`
+	Triggers             []Trigger          `json:"triggers,omitempty"`
+	Notifications        []Notification     `json:"notifications,omitempty"`
+	ExpectedArtifacts    []ExpectedArtifact `json:"expectedArtifacts,omitempty"`
+	RollbackOnFailure    bool               `json:"rollbackOnFailure,omitempty"`
+	Stages               []StageConfig      `json:"stages"`
+	Type                 string             `json:"type,omitempty"`
+	Template             *TemplateRef       `json:"template,omitempty"`
+	Variables            map[string]any     `json:"variables,omitempty"`
+	StageOverrides       []StageOverride    `json:"stageOverrides,omitempty"`
+	ManagedBy            string             `json:"managedBy,omitempty"`
+	SourceCommit         string             `json:"sourceCommit,omitempty"`
+	SourceRepoID         string             `json:"sourceRepoId,omitempty"`
+	SourcePath           string             `json:"sourcePath,omitempty"`
+	UpdateTs             int64              `json:"updateTs"`
+	LastModifiedBy       string             `json:"lastModifiedBy,omitempty"`
+	Version              int                `json:"version,omitempty"`
 }
 
 // Project groups multiple applications and pipelines in Archivio.
@@ -201,26 +214,29 @@ type Artifact struct {
 
 // Execution represents a running or completed Doge pipeline or ad-hoc orchestration.
 type Execution struct {
-	ID                 string           `json:"id"`
-	Type               string           `json:"type"` // PIPELINE or ORCHESTRATION
-	Application        string           `json:"application"`
-	Name               string           `json:"name"`
-	PipelineConfigID   string           `json:"pipelineConfigId,omitempty"`
-	Status             ExecutionStatus  `json:"status"`
-	BuildTime          int64            `json:"buildTime"`
-	StartTime          int64            `json:"startTime,omitempty"`
-	EndTime            int64            `json:"endTime,omitempty"`
-	Canceled           bool             `json:"canceled,omitempty"`
-	CanceledBy         string           `json:"canceledBy,omitempty"`
-	CancellationReason string           `json:"cancellationReason,omitempty"`
-	RolledBack         bool             `json:"rolledBack,omitempty"`
-	RollbackReason     string           `json:"rollbackReason,omitempty"`
-	Paused             *PausedDetails   `json:"paused,omitempty"`
-	Trigger            Trigger          `json:"trigger"`
-	Notifications      []Notification   `json:"notifications,omitempty"`
-	Stages             []StageExecution `json:"stages"`
-	Context            map[string]any   `json:"context,omitempty"`
-	Authentication     *AuthContext     `json:"authentication,omitempty"`
+	ID                        string              `json:"id"`
+	Type                      string              `json:"type"` // PIPELINE or ORCHESTRATION
+	Application               string              `json:"application"`
+	Name                      string              `json:"name"`
+	PipelineConfigID          string              `json:"pipelineConfigId,omitempty"`
+	Status                    ExecutionStatus     `json:"status"`
+	BuildTime                 int64               `json:"buildTime"`
+	StartTime                 int64               `json:"startTime,omitempty"`
+	EndTime                   int64               `json:"endTime,omitempty"`
+	Canceled                  bool                `json:"canceled,omitempty"`
+	CanceledBy                string              `json:"canceledBy,omitempty"`
+	CancellationReason        string              `json:"cancellationReason,omitempty"`
+	RolledBack                bool                `json:"rolledBack,omitempty"`
+	RollbackReason            string              `json:"rollbackReason,omitempty"`
+	Paused                    *PausedDetails      `json:"paused,omitempty"`
+	Trigger                   Trigger             `json:"trigger"`
+	Notifications             []Notification      `json:"notifications,omitempty"`
+	Stages                    []StageExecution    `json:"stages"`
+	Context                   map[string]any      `json:"context,omitempty"`
+	Error                     string              `json:"error,omitempty"`
+	ResolvedExpectedArtifacts map[string]Artifact `json:"resolvedExpectedArtifacts,omitempty"`
+	TemplateVariables         map[string]any      `json:"templateVariables,omitempty"`
+	Authentication            *AuthContext        `json:"authentication,omitempty"`
 }
 
 // PausedDetails tracks pause metadata on an execution.

@@ -229,6 +229,30 @@ func (s *Server) handleOrchestrate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) startPipelineExecution(pipe model.Pipeline, trig model.Trigger, user string) model.Execution {
 	now := model.NowMillis()
+
+	// 1. Expand templatedPipeline at execution start so template updates propagate.
+	resolvedPipe, tplVars, tplErr := s.resolvePipelineTemplate(context.Background(), pipe)
+	if tplErr != nil {
+		return s.failExecutionAtStart(pipe, trig, user, now, tplErr)
+	}
+	pipe = resolvedPipe
+
+	// Re-apply parameter defaults in case template added parameterConfig.
+	if trig.Parameters == nil {
+		trig.Parameters = map[string]any{}
+	}
+	for _, pc := range pipe.ParameterConfig {
+		if _, exists := trig.Parameters[pc.Name]; !exists && pc.Default != "" {
+			trig.Parameters[pc.Name] = pc.Default
+		}
+	}
+
+	// 2. Bind expectedArtifacts (match -> prior execution -> default).
+	resolvedArts, lookupArts, artErr := s.bindExpectedArtifacts(pipe, &trig)
+	if artErr != nil {
+		return s.failExecutionAtStart(pipe, trig, user, now, artErr)
+	}
+
 	stages := make([]model.StageExecution, 0, len(pipe.Stages))
 	for i, sc := range pipe.Stages {
 		refID := sc.RefID
@@ -274,20 +298,25 @@ func (s *Server) startPipelineExecution(pipe model.Pipeline, trig model.Trigger,
 	if pipe.RollbackOnFailure {
 		execCtx["rollbackOnFailure"] = true
 	}
+	if len(lookupArts) > 0 {
+		execCtx["_expectedArtifacts"] = lookupArts
+	}
 
 	exec := model.Execution{
-		ID:               httpx.NewID(),
-		Type:             "PIPELINE",
-		Application:      strings.ToLower(pipe.Application),
-		Name:             pipe.Name,
-		PipelineConfigID: pipe.ID,
-		Status:           model.StatusNotStarted,
-		BuildTime:        now,
-		Trigger:          trig,
-		Notifications:    pipe.Notifications,
-		Stages:           stages,
-		Context:          execCtx,
-		Authentication:   &model.AuthContext{User: user},
+		ID:                        httpx.NewID(),
+		Type:                      "PIPELINE",
+		Application:               strings.ToLower(pipe.Application),
+		Name:                      pipe.Name,
+		PipelineConfigID:          pipe.ID,
+		Status:                    model.StatusNotStarted,
+		BuildTime:                 now,
+		Trigger:                   trig,
+		Notifications:             pipe.Notifications,
+		Stages:                    stages,
+		Context:                   execCtx,
+		ResolvedExpectedArtifacts: resolvedArts,
+		TemplateVariables:         tplVars,
+		Authentication:            &model.AuthContext{User: user},
 	}
 	s.saveExec(exec)
 
@@ -299,6 +328,29 @@ func (s *Server) startPipelineExecution(pipe model.Pipeline, trig model.Trigger,
 	s.ctrlMu.Unlock()
 
 	go s.runExecution(ctx, exec.ID, ctrl, false)
+	return exec
+}
+
+func (s *Server) failExecutionAtStart(pipe model.Pipeline, trig model.Trigger, user string, now int64, err error) model.Execution {
+	exec := model.Execution{
+		ID:               httpx.NewID(),
+		Type:             "PIPELINE",
+		Application:      strings.ToLower(pipe.Application),
+		Name:             pipe.Name,
+		PipelineConfigID: pipe.ID,
+		Status:           model.StatusTerminal,
+		BuildTime:        now,
+		StartTime:        now,
+		EndTime:          now,
+		Trigger:          trig,
+		Notifications:    pipe.Notifications,
+		Stages:           []model.StageExecution{},
+		Context:          map[string]any{"error": err.Error()},
+		Error:            err.Error(),
+		Authentication:   &model.AuthContext{User: user},
+	}
+	s.saveExec(exec)
+	s.emitCampanileEvent(exec, "doge:pipeline:failed")
 	return exec
 }
 

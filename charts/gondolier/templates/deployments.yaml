@@ -55,6 +55,10 @@ spec:
             - secretRef:
                 name: {{ $full }}-postgres
             {{- end }}
+            {{- if and .Values.gitWebhooks .Values.gitWebhooks.enabled }}
+            - secretRef:
+                name: {{ $full }}-git-webhooks
+            {{- end }}
           ports:
             {{- range $svcName, $svc := .Values.services }}
             {{- if $svc.enabled }}
@@ -155,6 +159,10 @@ spec:
             {{- if or $root.Values.postgresql.enabled $root.Values.postgresql.externalUrl }}
             - secretRef:
                 name: {{ $full }}-postgres
+            {{- end }}
+            {{- if and $root.Values.gitWebhooks $root.Values.gitWebhooks.enabled (or (eq $svcName "campanile") (eq $svcName "archivio")) }}
+            - secretRef:
+                name: {{ $full }}-git-webhooks
             {{- end }}
           ports:
             - name: http

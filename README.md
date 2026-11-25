@@ -119,6 +119,7 @@ Gondolier stores state in local JSON files by default. Set `GONDOLIER_POSTGRES_U
 
 ---
 
+<<<<<<< HEAD
 ## 3. Security
 
 ### 3.1 Security Architecture
@@ -250,3 +251,53 @@ Configure automatic rollback on individual deploy stages with `rollback: {"onFai
 4. Doge marks the execution `TERMINAL` with `"rolledBack": true` and `"rollbackReason"`.
 
 You can also run manual rollback stages with stage types `rollbackCluster` and `undoRolloutManifest`. Downstream pipeline expressions can read `${ deployedServerGroups[0].serverGroup }`, `${ deployedVersion }`, `${ previousServerGroup }`, and `${ previousVersion }`.
+
+---
+
+## 5. Git Triggers, Pipeline-as-Code, Templates, and Expected Artifacts
+
+### 5.1 Git Webhook Triggers
+Campanile receives signed webhooks from GitHub, GitLab, and Bitbucket Cloud at `POST /webhooks/git/{provider}`. Campanile also verifies optional HMAC-SHA256 signatures on generic webhooks at `POST /webhooks/webhook/{source}` through the `X-Gondolier-Signature` header (`sha256=<hex>`). All webhook endpoints enforce a payload size limit and per-source rate limit.
+
+| Environment Variable | Service | Purpose |
+| --- | --- | --- |
+| `GONDOLIER_GIT_GITHUB_SECRET` | `campanile` | HMAC-SHA256 secret for GitHub `X-Hub-Signature-256`. |
+| `GONDOLIER_GIT_GITLAB_SECRET` | `campanile` | Shared token for GitLab `X-Gitlab-Token` (constant-time compare). |
+| `GONDOLIER_GIT_BITBUCKET_SECRET` | `campanile` | HMAC secret for Bitbucket `X-Hub-Signature`. |
+| `GONDOLIER_WEBHOOK_SECRET` | `campanile` | Global HMAC-SHA256 secret for `/webhooks/webhook/{source}`. |
+| `GONDOLIER_WEBHOOK_SECRET_<SOURCE>` | `campanile` | Per-source HMAC-SHA256 secret override (uppercase, non-alphanumeric replaced with `_`). |
+| `GONDOLIER_WEBHOOK_MAX_BYTES` | `campanile` | Maximum webhook payload size in bytes (default `2097152`). |
+| `GONDOLIER_WEBHOOK_RATE_LIMIT` | `campanile` | Maximum webhook requests per minute per source (default `120`). |
+
+Configure a pipeline trigger with `type: "git"` and these JSON fields: `source` (`github`, `gitlab`, `bitbucket`), `project`, `slug`, `branch` (regex), `events` (`push`, `tag`, `pr`), `secretRef` (optional env var name), and `enabled`. Inside stages, use `${ trigger.hash }`, `${ trigger.branch }`, `${ trigger.author }`, and `${ trigger.artifacts }`.
+
+### 5.2 Pipeline-as-Code
+Archivio syncs JSON pipeline files from Git repositories (default path `.gondolier/pipelines/`). Synced pipelines set `managedBy: "git"` and `sourceCommit`. Archivio rejects manual edits to Git-managed pipelines with HTTP `409` unless you pass `?force=true`. Removed repository files disable the corresponding pipelines.
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/pipelineRepos` | `GET`, `POST` | List or register pipeline repositories (`application`, `provider`, `slug`, `branch`, `path`, `tokenRef`). |
+| `/pipelineRepos/{id}` | `GET`, `DELETE` | Inspect or delete a pipeline repository. |
+| `/pipelineRepos/{id}/sync` | `POST` | Fetch pipeline files from the provider API and upsert them into Archivio. |
+
+1. Export the Git API token environment variable referenced by `tokenRef`.
+2. Register the repository with `POST /pipelineRepos`.
+3. Trigger a manual sync with `./bin/gondolier cli repo sync <repo-id>`, or push to the configured branch to sync automatically.
+
+### 5.3 Pipeline Templates
+Archivio stores versioned pipeline templates with typed variables (`string`, `int`, `bool`, `list`, `object`), stages, triggers, notifications, and expected artifacts. A pipeline sets `type: "templatedPipeline"`, `template: { "id": "...", "version": "..." }`, `variables`, and optional `stageOverrides` (`replace`, `injectBefore`, `injectAfter`, `remove` by `refId`). Doge renders templates at execution start so template updates take effect automatically. Reference template variables in stages as `${ templateVariables.name }`.
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/pipelineTemplates` | `GET`, `POST` | List or save versioned pipeline templates. |
+| `/pipelineTemplates/{id}` | `GET` | Fetch the latest version of a template. |
+| `/pipelineTemplates/{id}/{version}` | `GET`, `DELETE` | Fetch or delete a specific template version. |
+| `/pipelineTemplates/plan` | `POST` | Render a templated pipeline preview and return validation errors. |
+
+1. Save a template with `./bin/gondolier cli template save template.json`.
+2. Preview and validate a templated pipeline with `./bin/gondolier cli template plan pipeline.json`.
+
+### 5.4 Expected Artifacts
+Define `expectedArtifacts` on a pipeline (`id`, `displayName`, `matchArtifact`, `useDefaultArtifact`, `defaultArtifact`, `usePriorArtifact`, `required`). At execution start, Doge binds each expected artifact in order: trigger artifacts, prior execution artifact, default artifact. If a required artifact remains unresolved, Doge marks the execution `TERMINAL` with an error message.
+
+Reference bound artifacts in pipeline expressions with `${ #artifact('docker-image').reference }` or `${ trigger.artifacts[0].reference }`. In `deployManifest` and `bakeManifest` stages, set `expectedArtifactId` to substitute container images or pass input artifacts automatically.

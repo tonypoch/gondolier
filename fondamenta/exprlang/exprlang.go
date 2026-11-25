@@ -9,6 +9,7 @@ import (
 
 var exprRe = regexp.MustCompile(`\$\{([^}]+)\}`)
 var stageCallRe = regexp.MustCompile(`^#stage\(['"]([^'"]+)['"]\)(.*)$`)
+var artifactCallRe = regexp.MustCompile(`^#artifact\(['"]([^'"]+)['"]\)(.*)$`)
 var funcCallRe = regexp.MustCompile(`^#(toInt|toFloat|toString|toUpperCase|toLowerCase|alphanumerical)\((.+)\)$`)
 
 // EvalString evaluates all ${ ... } pipeline expressions in input against ctx.
@@ -178,6 +179,40 @@ func EvalExpr(expr string, ctx map[string]any) (any, error) {
 			return resolvePath(st, rest)
 		}
 		return st, nil
+	}
+
+	// #artifact('idOrName').reference or #artifact('idOrName')['version']
+	if m := artifactCallRe.FindStringSubmatch(expr); m != nil {
+		key := m[1]
+		var found any
+		if eaMap, ok := ctx["expectedArtifacts"].(map[string]any); ok {
+			if a, exists := eaMap[key]; exists {
+				found = a
+			}
+		}
+		if found == nil {
+			if trig, ok := ctx["trigger"].(map[string]any); ok {
+				if arts, ok := trig["artifacts"].([]any); ok {
+					for _, raw := range arts {
+						am, ok := raw.(map[string]any)
+						if !ok {
+							continue
+						}
+						if fmt.Sprintf("%v", am["name"]) == key || fmt.Sprintf("%v", am["type"]) == key {
+							found = am
+							break
+						}
+					}
+				}
+			}
+		}
+		if found == nil {
+			return nil, fmt.Errorf("artifact %q not found", key)
+		}
+		if rest := strings.TrimSpace(m[2]); rest != "" {
+			return resolvePath(found, rest)
+		}
+		return found, nil
 	}
 
 	// Built-in expression helper functions

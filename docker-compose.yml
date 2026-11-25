@@ -13,6 +13,9 @@ services:
     environment:
       GONDOLIER_HOST: 0.0.0.0
       GONDOLIER_DATA_DIR: /var/lib/gondolier
+      GONDOLIER_GITHUB_TOKEN: ${GONDOLIER_GITHUB_TOKEN:-}
+      GONDOLIER_GITLAB_TOKEN: ${GONDOLIER_GITLAB_TOKEN:-}
+      GONDOLIER_BITBUCKET_TOKEN: ${GONDOLIER_BITBUCKET_TOKEN:-}
     volumes: ["gondolier-data:/var/lib/gondolier"]
     ports: ["7104:7104"]
     healthcheck:
@@ -104,6 +107,10 @@ services:
       GONDOLIER_DATA_DIR: /var/lib/gondolier
       GONDOLIER_ARCHIVIO_URL: http://archivio:7104
       GONDOLIER_DOGE_URL: http://doge:7102
+      GONDOLIER_GIT_GITHUB_SECRET: ${GONDOLIER_GIT_GITHUB_SECRET:-}
+      GONDOLIER_GIT_GITLAB_SECRET: ${GONDOLIER_GIT_GITLAB_SECRET:-}
+      GONDOLIER_GIT_BITBUCKET_SECRET: ${GONDOLIER_GIT_BITBUCKET_SECRET:-}
+      GONDOLIER_WEBHOOK_SECRET: ${GONDOLIER_WEBHOOK_SECRET:-}
     depends_on:
       archivio: { condition: service_healthy }
     ports: ["7105:7105"]

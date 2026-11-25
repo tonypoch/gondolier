@@ -1,7 +1,12 @@
 package gondolier_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -522,5 +527,193 @@ func TestBlueGreenCanaryFailureAutoRollback(t *testing.T) {
 	}
 	if !byName["payments-bg-prod-v001"].Disabled {
 		t.Fatalf("expected payments-bg-prod-v001 to be disabled after automatic rollback, got %+v", byName["payments-bg-prod-v001"])
+	}
+}
+
+func TestGitHubPushTemplatedPipelineWithExpectedArtifact(t *testing.T) {
+	t.Setenv("GONDOLIER_GIT_GITHUB_SECRET", "e2e-gh-secret")
+
+	tc := startTestCluster(t, false)
+	ctx := context.Background()
+	c := client.New(tc.doganaURL)
+	c.User = "admin"
+
+	// 1. Create application
+	if err := c.DoJSON(ctx, http.MethodPost, "/applications", model.Application{
+		Name:  "payments",
+		Email: "payments@gondolier.local",
+	}, nil); err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+
+	// 2. Save versioned PipelineTemplate with variables and expectedArtifactId stage
+	tpl := model.PipelineTemplate{
+		ID:      "k8s-service",
+		Version: "v1",
+		Variables: []model.TemplateVariable{
+			{Name: "namespace", Type: "string", Required: true},
+			{Name: "replicas", Type: "int", DefaultValue: 2},
+		},
+		Stages: []model.StageConfig{
+			{
+				RefID: "bake",
+				Type:  "bakeManifest",
+				Name:  "Bake ${ templateVariables.namespace } Manifest",
+				Config: map[string]any{
+					"templateRenderer":   "TEMPLATE",
+					"outputName":         "payments-svc",
+					"namespace":          "${ templateVariables.namespace }",
+					"expectedArtifactId": "docker-image",
+				},
+			},
+			{
+				RefID:                "deploy",
+				RequisiteStageRefIds: []string{"bake"},
+				Type:                 "deployManifest",
+				Name:                 "Deploy to ${ templateVariables.namespace }",
+				Config: map[string]any{
+					"account":            "k8s-local",
+					"namespace":          "${ templateVariables.namespace }",
+					"expectedArtifactId": "docker-image",
+					"manifests": []any{
+						map[string]any{
+							"apiVersion": "apps/v1",
+							"kind":       "Deployment",
+							"metadata":   map[string]any{"name": "payments-svc", "namespace": "${ templateVariables.namespace }"},
+							"spec": map[string]any{
+								"replicas": "${ templateVariables.replicas }",
+								"template": map[string]any{
+									"spec": map[string]any{
+										"containers": []any{
+											map[string]any{"name": "payments", "image": "registry.local/payments:placeholder"},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	if err := c.DoJSON(ctx, http.MethodPost, "/pipelineTemplates", tpl, nil); err != nil {
+		t.Fatalf("save pipeline template: %v", err)
+	}
+
+	// 3. Save templatedPipeline with GitHub push trigger and expected docker artifact
+	pipe := model.Pipeline{
+		Name:        "Payments GitOps Deploy",
+		Application: "payments",
+		Type:        "templatedPipeline",
+		Template:    &model.TemplateRef{ID: "k8s-service", Version: "v1"},
+		Variables:   map[string]any{"namespace": "prod", "replicas": 3},
+		Triggers: []model.Trigger{
+			{
+				Type:    "git",
+				Source:  "github",
+				Project: "acme",
+				Slug:    "payments",
+				Branch:  "main",
+				Events:  []string{"push"},
+				Enabled: true,
+			},
+		},
+		ExpectedArtifacts: []model.ExpectedArtifact{
+			{
+				ID:          "docker-image",
+				DisplayName: "payments-image",
+				MatchArtifact: model.Artifact{
+					Type: "docker/image",
+					Name: "registry.local/payments",
+				},
+				Required: true,
+			},
+		},
+	}
+	if err := c.DoJSON(ctx, http.MethodPost, "/pipelines", pipe, nil); err != nil {
+		t.Fatalf("save templated pipeline: %v", err)
+	}
+
+	// 4. Send unsigned GitHub push webhook through Dogana -> 401
+	ghPayload := map[string]any{
+		"ref":   "refs/heads/main",
+		"after": "deadbeef1234",
+		"repository": map[string]any{
+			"full_name": "acme/payments",
+			"name":      "payments",
+			"html_url":  "https://github.com/acme/payments",
+			"owner":     map[string]any{"login": "acme"},
+		},
+		"pusher": map[string]any{"name": "release-bot"},
+		"artifacts": []map[string]any{
+			{
+				"type":      "docker/image",
+				"name":      "registry.local/payments",
+				"version":   "deadbeef1234",
+				"reference": "registry.local/payments:deadbeef1234",
+			},
+		},
+	}
+	rawBody, _ := json.Marshal(ghPayload)
+
+	badReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, tc.doganaURL+"/webhooks/git/github", bytes.NewReader(rawBody))
+	badReq.Header.Set("Content-Type", "application/json")
+	badReq.Header.Set("X-GitHub-Event", "push")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("bad webhook request failed: %v", err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unsigned github webhook, got %d", badResp.StatusCode)
+	}
+
+	// 5. Send HMAC-signed GitHub push webhook -> triggers templated pipeline
+	mac := hmac.New(sha256.New, []byte("e2e-gh-secret"))
+	mac.Write(rawBody)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+
+	goodReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, tc.doganaURL+"/webhooks/git/github", bytes.NewReader(rawBody))
+	goodReq.Header.Set("Content-Type", "application/json")
+	goodReq.Header.Set("X-GitHub-Event", "push")
+	goodReq.Header.Set("X-Hub-Signature-256", sig)
+	goodResp, err := http.DefaultClient.Do(goodReq)
+	if err != nil {
+		t.Fatalf("signed webhook request failed: %v", err)
+	}
+	defer goodResp.Body.Close()
+	if goodResp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(goodResp.Body)
+		t.Fatalf("expected 200 for signed github webhook, got %d: %s", goodResp.StatusCode, string(b))
+	}
+	var whOut struct {
+		Triggered []string `json:"triggered"`
+	}
+	_ = json.NewDecoder(goodResp.Body).Decode(&whOut)
+	if len(whOut.Triggered) != 1 {
+		t.Fatalf("expected 1 triggered execution, got %v", whOut.Triggered)
+	}
+	execID := strings.TrimPrefix(whOut.Triggered[0], "/pipelines/")
+
+	// 6. Wait for execution to complete SUCCEEDED
+	var finalExec model.Execution
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := c.DoJSON(ctx, http.MethodGet, "/pipelines/"+execID, nil, &finalExec); err == nil && finalExec.Status.IsComplete() {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if finalExec.Status != model.StatusSucceeded {
+		t.Fatalf("expected templated pipeline SUCCEEDED, got %s (err=%s, stages=%+v)", finalExec.Status, finalExec.Error, finalExec.Stages)
+	}
+
+	// 7. Verify Vaporetto deployed the manifest with substituted expected docker image & template namespace
+	var sgs []model.ServerGroup
+	if err := c.DoJSON(ctx, http.MethodGet, "/applications/payments/serverGroups", nil, &sgs); err != nil {
+		t.Fatalf("list serverGroups: %v", err)
+	}
+	if len(sgs) == 0 || sgs[0].Image != "registry.local/payments:deadbeef1234" || sgs[0].Region != "prod" {
+		t.Fatalf("expected deployed server group with image=registry.local/payments:deadbeef1234 in prod, got %+v", sgs)
 	}
 }
