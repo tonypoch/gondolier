@@ -169,3 +169,84 @@ Table 2 lists the environment variables that control platform security.
 7. Run pods as non-root with a read-only root filesystem, `RuntimeDefault` seccomp profile, and all Linux capabilities dropped (enabled by default in the Helm chart).
 8. Restrict outbound egress by keeping `GONDOLIER_EGRESS_ALLOW_CIDRS` and `GONDOLIER_EGRESS_ALLOW_HOSTS` minimal.
 9. Review audit logs periodically via `GET /audit` or your centralized log collector.
+
+---
+
+## 4. Deployment Strategies and Automatic Rollback
+
+### 4.1 Server-Group Deployment Strategies
+`deploy` and `createServerGroup` stages accept a `strategy` field in each cluster configuration. Doge validates the strategy name before it creates a server group and fails the stage if the name is unknown. Table 3 lists the supported strategies.
+
+| Strategy | Behavior | Key Fields |
+| --- | --- | --- |
+| `none` (or empty) | Creates a new enabled server group and keeps all older groups unchanged. | `desired`, `capacity` |
+| `redblack` | Creates and enables the new group, waits for health, disables older groups, and trims excess groups. | `maxRemainingAsgs` (default `2`), `scaleDown`, `delayBeforeDisableSec` |
+| `bluegreen` | Creates the new group disabled while the old group serves traffic, checks health, then switches traffic atomically. Keeps the old group disabled for fast rollback. | `delayBeforeCutoverSec`, `manualCutover`, `delayBeforeCleanupSec` |
+| `highlander` | Creates the new group, checks health, and destroys all older server groups in the cluster. | `desired` |
+| `rollingredblack` | Shifts capacity from the old group to the new group in percentage steps with health checks between steps. | `targetPercentages` (e.g. `[25, 50, 100]`), `delayBetweenStepsSec`, `pauseBetweenSteps`, `maxRemainingAsgs`, `scaleDown` |
+
+Example server-group deploy stage with `bluegreen` and automatic rollback:
+```json
+{
+  "refId": "1",
+  "type": "deploy",
+  "name": "Deploy Production (Blue/Green)",
+  "config": {
+    "stack": "prod",
+    "account": "local-dev",
+    "region": "us-east-1",
+    "strategy": "bluegreen",
+    "desired": 4,
+    "delayBeforeCutoverSec": 5,
+    "rollback": {
+      "onFailure": true,
+      "onCanaryFailure": true
+    }
+  }
+}
+```
+
+### 4.2 Kubernetes Manifest Traffic Management
+`deployManifest` stages support versioned rollouts when `trafficManagement.enabled` is `true`. Vaporetto appends a `-vNNN` suffix to the workload name, adds the `app.gondolier.io/version` label, waits for workload readiness through the Kubernetes API, switches each listed Service selector to the new version, and updates older versions per strategy (`redblack`, `bluegreen`, `highlander`, or `none`).
+
+| Field | Description |
+| --- | --- |
+| `trafficManagement.enabled` | Enables versioned workload naming and Service selector switching. |
+| `trafficManagement.services` | List of Kubernetes Services to switch (for example, `["service web-svc"]`). |
+| `trafficManagement.strategy` | Strategy for older versions: `redblack`, `bluegreen`, `highlander`, or `none`. |
+| `trafficManagement.maxRemainingAsgs` | Maximum versioned workloads kept under `redblack` (default `2`). |
+| `trafficManagement.scaleDown` | Scales older versioned workloads to `0` replicas when `true`. |
+| `trafficManagement.readinessTimeoutSec` | Maximum wait time for workload readiness before cutover (default `30`). |
+
+Example Kubernetes `deployManifest` stage:
+```json
+{
+  "refId": "1",
+  "type": "deployManifest",
+  "name": "Deploy K8s Blue/Green",
+  "config": {
+    "account": "k8s-local",
+    "namespace": "production",
+    "name": "payments",
+    "replicas": 3,
+    "trafficManagement": {
+      "enabled": true,
+      "services": ["service payments-svc"],
+      "strategy": "bluegreen"
+    },
+    "rollback": {
+      "onCanaryFailure": true
+    }
+  }
+}
+```
+
+### 4.3 Automatic and Manual Rollback
+Configure automatic rollback on individual deploy stages with `rollback: {"onFailure": true, "onCanaryFailure": true}` or at the pipeline root with `"rollbackOnFailure": true`.
+
+1. Doge persists deployment targets in `execution.context.deployments` so rollback survives Doge crash recovery.
+2. When a downstream stage fails (`vedettaCanary`, `checkPreconditions`, or a `manualJudgment` stage with `rollbackOnStop: true`), Doge runs synthetic `rollback` stages (`syntheticStageOwner: "STAGE_AFTER"`) in reverse deployment order.
+3. For server groups, Doge invokes Vaporetto `rollbackCluster`. For Kubernetes manifests, Doge invokes Vaporetto `undoRolloutManifest` to restore the previous workload version and switch Service selectors back.
+4. Doge marks the execution `TERMINAL` with `"rolledBack": true` and `"rollbackReason"`.
+
+You can also run manual rollback stages with stage types `rollbackCluster` and `undoRolloutManifest`. Downstream pipeline expressions can read `${ deployedServerGroups[0].serverGroup }`, `${ deployedVersion }`, `${ previousServerGroup }`, and `${ previousVersion }`.

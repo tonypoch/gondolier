@@ -398,11 +398,12 @@ func seedDemoData(ctx context.Context, doganaURL string, authToken ...string) er
 				Config: map[string]any{"package": "gondolier-demo", "baseOs": "ubuntu-24.04", "region": "us-east-1"},
 			},
 			{
-				RefID: "2", RequisiteStageRefIds: []string{"1"}, Type: "deploy", Name: "Deploy Staging (Red/Black)",
+				RefID: "2", RequisiteStageRefIds: []string{"1"}, Type: "deploy", Name: "Deploy Staging (Blue/Green)",
 				Config: map[string]any{
 					"stack": "staging", "account": "local-dev", "region": "us-east-1",
-					"strategy": "redblack", "desired": 2,
-					"image": "${ #stage('Bake Image')['outputs']['imageName'] }",
+					"strategy": "bluegreen", "desired": 2,
+					"image":    "${ #stage('Bake Image')['outputs']['imageName'] }",
+					"rollback": map[string]any{"onCanaryFailure": true},
 				},
 			},
 			{
