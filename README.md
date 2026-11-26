@@ -1,3 +1,5 @@
+<img src="./docs/assets/gondolier-icon.jpg" width="96" align="right" alt="Gondolier logo" />
+
 # Gondolier Continuous Delivery Platform
 
 [![CI](https://github.com/tonypoch/gondolier/actions/workflows/ci.yml/badge.svg)](https://github.com/tonypoch/gondolier/actions/workflows/ci.yml)

@@ -4,6 +4,7 @@ description: Gondolier Continuous Delivery Platform
 type: application
 version: 0.1.0
 appVersion: "1.0.0"
+icon: https://raw.githubusercontent.com/tonypoch/gondolier/main/docs/assets/gondolier-icon.jpg
 keywords:
   - gondolier
   - continuous-delivery
