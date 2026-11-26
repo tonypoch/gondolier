@@ -1,7 +1,12 @@
 package archivio
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -13,6 +18,7 @@ import (
 type BackupSnapshot struct {
 	Version           string                              `json:"version"`
 	ExportedAt        string                              `json:"exportedAt"`
+	Signature         string                              `json:"signature,omitempty"`
 	Applications      map[string]model.Application        `json:"applications"`
 	Pipelines         map[string]model.Pipeline           `json:"pipelines"`
 	Projects          map[string]model.Project            `json:"projects"`
@@ -22,6 +28,24 @@ type BackupSnapshot struct {
 	Deliveries        map[string]model.DeliveryConfig     `json:"deliveries"`
 	PipelineTemplates map[string]model.PipelineTemplate   `json:"pipelineTemplates"`
 	PipelineRepos     map[string]model.PipelineRepository `json:"pipelineRepos"`
+}
+
+func backupSigningKey() string {
+	if k := strings.TrimSpace(os.Getenv("GONDOLIER_BACKUP_SIGNING_KEY")); k != "" {
+		return k
+	}
+	return strings.TrimSpace(os.Getenv("GONDOLIER_ENCRYPTION_KEY"))
+}
+
+func computeBackupSignature(snap BackupSnapshot, key string) (string, error) {
+	snap.Signature = ""
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write(raw)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 // BackupRestoreResult summarizes the outcome of a restore or dry-run.
@@ -50,6 +74,11 @@ func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
 		PipelineTemplates: s.pipelineTemplates.All(),
 		PipelineRepos:     s.pipelineRepos.All(),
 	}
+	if key := backupSigningKey(); key != "" {
+		if sig, err := computeBackupSignature(snap, key); err == nil {
+			snap.Signature = sig
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, snap)
 }
 
@@ -72,6 +101,13 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 	if snap.Version == "" {
 		httpx.WriteError(w, http.StatusBadRequest, "backup snapshot missing version field")
 		return
+	}
+	if key := backupSigningKey(); key != "" {
+		expected, err := computeBackupSignature(snap, key)
+		if err != nil || snap.Signature == "" || !hmac.Equal([]byte(snap.Signature), []byte(expected)) {
+			httpx.WriteError(w, http.StatusBadRequest, "backup snapshot HMAC signature missing or invalid")
+			return
+		}
 	}
 
 	counts := map[string]int{

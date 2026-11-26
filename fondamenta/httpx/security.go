@@ -18,9 +18,8 @@ const (
 	DefaultMaxBodyBytes = 10 << 20
 )
 
-// PiazzaCSP is the documented Content-Security-Policy for Piazza's single-file UI,
-// which uses inline scripts and event handlers.
-const PiazzaCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+// PiazzaCSP is the strict Content-Security-Policy for Piazza's Web UI (no inline scripts or eval).
+const PiazzaCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
 // APICSP is the strict Content-Security-Policy applied to JSON API microservices.
 const APICSP = "default-src 'none'; frame-ancestors 'none'"

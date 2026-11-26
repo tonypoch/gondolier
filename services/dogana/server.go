@@ -227,6 +227,7 @@ func (s *Server) routes() {
 
 	// Audit Log (Admin only)
 	s.handle("GET /audit", RoutePolicy{Kind: PolicyAdmin}, s.handleListAudit)
+	s.handle("GET /audit/verify", RoutePolicy{Kind: PolicyAdmin}, s.handleVerifyAudit)
 
 	// Applications (Archivio + Vaporetto)
 	s.handle("GET /applications", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListApplications)

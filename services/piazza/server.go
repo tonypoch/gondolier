@@ -12,7 +12,7 @@ import (
 	"gondolier/fondamenta/tlsx"
 )
 
-//go:embed static/index.html
+//go:embed static/index.html static/app.js
 var staticFS embed.FS
 
 // Server serves Gondolier's embedded Piazza Web UI and reverse-proxies /api/* to Dogana.
@@ -55,6 +55,7 @@ func New(doganaURL string) (*Server, error) {
 		})
 	})
 	s.mux.Handle("/api/", s.doganaProxy)
+	s.mux.HandleFunc("GET /app.js", s.serveAppJS)
 	s.mux.HandleFunc("/", s.serveIndex)
 	return s, nil
 }
@@ -62,6 +63,17 @@ func New(doganaURL string) (*Server, error) {
 // Handler returns the wrapped HTTP handler for Piazza.
 func (s *Server) Handler() http.Handler {
 	return httpx.Wrap("piazza", s.mux)
+}
+
+func (s *Server) serveAppJS(w http.ResponseWriter, r *http.Request) {
+	data, err := staticFS.ReadFile("static/app.js")
+	if err != nil {
+		http.Error(w, "UI script missing", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {

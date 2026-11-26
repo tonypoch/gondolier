@@ -24,14 +24,33 @@ func TestPiazzaServesNewUIElementsAndProxiesAPI(t *testing.T) {
 		t.Fatalf("new piazza: %v", err)
 	}
 
-	// Verify index.html serves all new UI features (DAG, stage logs, revision history/diff, notifications tab).
+	// Verify index.html enforces strict CSP (no unsafe-inline scripts, external /app.js)
+	// and serves all expected UI elements across index.html + /app.js.
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET / status=%d", w.Code)
 	}
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self';") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("expected strict script-src 'self' CSP without unsafe-inline, got %q", csp)
+	}
 	html := w.Body.String()
+	if strings.Contains(html, " onclick=") || strings.Contains(html, " onchange=") || strings.Contains(html, " oninput=") {
+		t.Fatalf("index.html must not contain inline on*= event handlers under strict CSP")
+	}
+	if !strings.Contains(html, `<script src="/app.js" defer></script>`) {
+		t.Fatalf("index.html must load external /app.js")
+	}
+
+	jsReq := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	jsW := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(jsW, jsReq)
+	if jsW.Code != http.StatusOK || !strings.Contains(jsW.Header().Get("Content-Type"), "javascript") {
+		t.Fatalf("GET /app.js status=%d ct=%q", jsW.Code, jsW.Header().Get("Content-Type"))
+	}
+	combined := html + "\n" + jsW.Body.String()
 	requiredTokens := []string{
 		"gdl-dag-svg",
 		"gdl-stage-logs",
@@ -59,10 +78,11 @@ func TestPiazzaServesNewUIElementsAndProxiesAPI(t *testing.T) {
 		"gdlAuditPanel",
 		"loadAuditLog",
 		"gondolier_csrf",
+		"GDL_UI_ACTIONS",
 	}
 	for _, tok := range requiredTokens {
-		if !strings.Contains(html, tok) {
-			t.Errorf("index.html missing expected UI token %q", tok)
+		if !strings.Contains(combined, tok) {
+			t.Errorf("Piazza UI assets missing expected token %q", tok)
 		}
 	}
 

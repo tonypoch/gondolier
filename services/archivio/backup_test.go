@@ -68,3 +68,41 @@ func TestBackupExportAndRestore(t *testing.T) {
 		t.Fatalf("expected pipeline p1 restored")
 	}
 }
+
+func TestBackupHMACSigningDetectsTampering(t *testing.T) {
+	t.Setenv("GONDOLIER_BACKUP_SIGNING_KEY", "backup-hmac-secret-123")
+	src, err := New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = src.apps.Put("billing", model.Application{Name: "billing", Email: "ops@example.com"})
+
+	expW := httptest.NewRecorder()
+	src.Handler().ServeHTTP(expW, httptest.NewRequest(http.MethodGet, "/backup/export", nil))
+	if expW.Code != http.StatusOK {
+		t.Fatalf("export status=%d", expW.Code)
+	}
+	var snap BackupSnapshot
+	if err := json.Unmarshal(expW.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Signature == "" {
+		t.Fatal("expected HMAC signature on exported backup")
+	}
+
+	// Valid signature restores cleanly.
+	dst, _ := New("")
+	okW := httptest.NewRecorder()
+	dst.Handler().ServeHTTP(okW, httptest.NewRequest(http.MethodPost, "/backup/restore", bytes.NewReader(expW.Body.Bytes())))
+	if okW.Code != http.StatusOK {
+		t.Fatalf("expected signed restore 200, got %d body=%s", okW.Code, okW.Body.String())
+	}
+
+	// Tampering with payload invalidates HMAC -> 400.
+	tampered := bytes.ReplaceAll(expW.Body.Bytes(), []byte("ops@example.com"), []byte("evil@attacker.io"))
+	badW := httptest.NewRecorder()
+	dst.Handler().ServeHTTP(badW, httptest.NewRequest(http.MethodPost, "/backup/restore", bytes.NewReader(tampered)))
+	if badW.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for tampered backup, got %d", badW.Code)
+	}
+}

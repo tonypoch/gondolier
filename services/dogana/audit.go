@@ -1,6 +1,8 @@
 package dogana
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -15,11 +17,18 @@ import (
 	"gondolier/fondamenta/storage"
 )
 
-const defaultAuditMaxEntries = 10000
+const (
+	defaultAuditMaxEntries = 10000
+	auditGenesisHash       = "0000000000000000000000000000000000000000000000000000000000000000"
+)
 
 // AuditRecord captures a security-relevant event in Dogana without storing request bodies or secrets.
+// Seq, PrevHash, and Hash form a tamper-evident SHA-256 hash chain.
 type AuditRecord struct {
 	ID        string   `json:"id"`
+	Seq       int64    `json:"seq"`
+	PrevHash  string   `json:"prevHash"`
+	Hash      string   `json:"hash"`
 	Time      string   `json:"time"`
 	Timestamp int64    `json:"timestamp"`
 	User      string   `json:"user"`
@@ -33,11 +42,23 @@ type AuditRecord struct {
 	RequestID string   `json:"requestId,omitempty"`
 }
 
+// AuditVerifyResult reports the integrity status of the audit hash chain.
+type AuditVerifyResult struct {
+	Valid       bool   `json:"valid"`
+	Total       int    `json:"total"`
+	LastSeq     int64  `json:"lastSeq"`
+	LastHash    string `json:"lastHash,omitempty"`
+	BrokenAtSeq int64  `json:"brokenAtSeq,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
 type auditLogger struct {
 	mu            sync.Mutex
 	store         *storage.Store[AuditRecord]
 	retentionDays int
 	maxEntries    int
+	lastSeq       int64
+	lastHash      string
 }
 
 func newAuditLogger(dataDir string, retentionDays int) *auditLogger {
@@ -53,11 +74,28 @@ func newAuditLogger(dataDir string, retentionDays int) *auditLogger {
 		// Fall back to in-memory store if disk path is unavailable.
 		st, _ = storage.New[AuditRecord]("", "audit.json")
 	}
-	return &auditLogger{
+	al := &auditLogger{
 		store:         st,
 		retentionDays: retentionDays,
 		maxEntries:    defaultAuditMaxEntries,
+		lastHash:      auditGenesisHash,
 	}
+	for _, r := range st.List() {
+		if r.Seq > al.lastSeq {
+			al.lastSeq = r.Seq
+			if r.Hash != "" {
+				al.lastHash = r.Hash
+			}
+		}
+	}
+	return al
+}
+
+func computeAuditHash(r AuditRecord) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d|%d|%s|%s|%s|%s|%d|%s|%s|%s",
+		r.Seq, r.Timestamp, r.User, r.Method, r.Route, r.Resource, r.Status, r.Result, r.RequestID, r.PrevHash)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (a *auditLogger) Record(rec AuditRecord) {
@@ -76,12 +114,19 @@ func (a *auditLogger) Record(rec AuditRecord) {
 	}
 
 	a.mu.Lock()
+	a.lastSeq++
+	rec.Seq = a.lastSeq
+	rec.PrevHash = a.lastHash
+	rec.Hash = computeAuditHash(rec)
+	a.lastHash = rec.Hash
 	_ = a.store.PutNoHistory(rec.ID, rec)
 	a.pruneLocked(now)
 	a.mu.Unlock()
 
 	slog.Info("audit",
 		"audit_id", rec.ID,
+		"seq", rec.Seq,
+		"hash", rec.Hash,
 		"user", rec.User,
 		"roles", rec.Roles,
 		"source_ip", rec.SourceIP,
@@ -92,6 +137,43 @@ func (a *auditLogger) Record(rec AuditRecord) {
 		"result", rec.Result,
 		"request_id", rec.RequestID,
 	)
+}
+
+// VerifyChain validates the SHA-256 hash chain across all retained audit records.
+func (a *auditLogger) VerifyChain() AuditVerifyResult {
+	if a == nil || a.store == nil {
+		return AuditVerifyResult{Valid: true}
+	}
+	a.mu.Lock()
+	all := a.store.List()
+	a.mu.Unlock()
+
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].Seq < all[j].Seq
+	})
+	res := AuditVerifyResult{Valid: true, Total: len(all)}
+	for i, r := range all {
+		expected := computeAuditHash(r)
+		if r.Hash != expected {
+			return AuditVerifyResult{
+				Valid:       false,
+				Total:       len(all),
+				BrokenAtSeq: r.Seq,
+				Error:       fmt.Sprintf("hash mismatch at seq %d", r.Seq),
+			}
+		}
+		if i > 0 && r.Seq == all[i-1].Seq+1 && r.PrevHash != all[i-1].Hash {
+			return AuditVerifyResult{
+				Valid:       false,
+				Total:       len(all),
+				BrokenAtSeq: r.Seq,
+				Error:       fmt.Sprintf("broken chain link between seq %d and %d", all[i-1].Seq, r.Seq),
+			}
+		}
+		res.LastSeq = r.Seq
+		res.LastHash = r.Hash
+	}
+	return res
 }
 
 func (a *auditLogger) pruneLocked(now time.Time) {
@@ -172,6 +254,10 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, s.audit.Query(app, user, sinceMs, limit))
+}
+
+func (s *Server) handleVerifyAudit(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, s.audit.VerifyChain())
 }
 
 func (s *Server) recordAudit(r *http.Request, roles []string, route, resource string, status int, result string) {
