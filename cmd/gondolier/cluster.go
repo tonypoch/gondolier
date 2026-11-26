@@ -125,7 +125,7 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 		addr := fmt.Sprintf("%s:%d", cfg.Host, sp.port)
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
-			shutdownAll(running)
+			shutdownAll(running, shutdownTimeout(cfg))
 			return fmt.Errorf("listen %s (%s): %w", sp.name, addr, err)
 		}
 		srv := httpx.NewServer(addr, sp.handler)
@@ -169,10 +169,10 @@ func runAllServices(cfg config.Config, seedDemo bool) error {
 	fmt.Println("Press Ctrl+C to shut down gracefully.")
 
 	<-ctx.Done()
-	slog.Info("shutting down Gondolier services...")
+	slog.Info("shutting down Gondolier services...", "timeoutSec", cfg.ShutdownTimeoutSec)
 	ga.Close()
 	or.Close()
-	shutdownAll(running)
+	shutdownAll(running, shutdownTimeout(cfg))
 	return nil
 }
 
@@ -317,7 +317,7 @@ func runSingleService(name string, cfg config.Config) error {
 		if closeFn != nil {
 			closeFn()
 		}
-		sdCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		sdCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout(cfg))
 		defer cancel()
 		_ = srv.Shutdown(sdCtx)
 	}()
@@ -337,8 +337,15 @@ func runSingleService(name string, cfg config.Config) error {
 	return nil
 }
 
-func shutdownAll(services []runningService) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func shutdownTimeout(cfg config.Config) time.Duration {
+	if cfg.ShutdownTimeoutSec <= 0 {
+		return 5 * time.Second
+	}
+	return time.Duration(cfg.ShutdownTimeoutSec) * time.Second
+}
+
+func shutdownAll(services []runningService, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var wg sync.WaitGroup
 	for _, rs := range services {

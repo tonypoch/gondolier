@@ -39,6 +39,7 @@ globalConfig:
   egressAllowCidrs: ""
   egressAllowHosts: ""
   ancoraIntervalMs: 5000
+  shutdownTimeoutSec: 5
 
 # Secrets management (all sensitive values live in Kubernetes Secrets, never ConfigMaps)
 secrets:

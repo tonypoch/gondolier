@@ -389,6 +389,7 @@ All microservices emit structured logs through Go `log/slog` and propagate W3C `
 | --- | --- | --- |
 | `GONDOLIER_LOG_FORMAT` | `text` (`json` in Helm) | Log output format: `text` or `json`. |
 | `GONDOLIER_LOG_LEVEL` | `info` | Minimum log level: `debug`, `info`, `warn`, or `error`. |
+| `GONDOLIER_SHUTDOWN_TIMEOUT_SEC` | `5` | Maximum seconds to drain active HTTP requests during graceful shutdown (`SIGINT`/`SIGTERM`). |
 
 Each incoming request parses `Traceparent` (or starts a new root trace), creates a child span, returns `Traceparent` in the HTTP response, forwards `Traceparent` to downstream services, and attaches `trace_id`, `span_id`, and `parent_span_id` to context-aware log records.
 

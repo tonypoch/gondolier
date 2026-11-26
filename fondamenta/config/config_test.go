@@ -12,8 +12,12 @@ func TestDefaultConfigAndEnvOverrides(t *testing.T) {
 	t.Setenv("GONDOLIER_CONSIGLIO_ENABLED", "false")
 	t.Setenv("GONDOLIER_TLS_CERT_FILE", "/tmp/cert.pem")
 	t.Setenv("GONDOLIER_TLS_KEY_FILE", "/tmp/key.pem")
+	t.Setenv("GONDOLIER_SHUTDOWN_TIMEOUT_SEC", "15")
 
 	cfg := Default()
+	if cfg.ShutdownTimeoutSec != 15 {
+		t.Fatalf("expected ShutdownTimeoutSec=15, got %d", cfg.ShutdownTimeoutSec)
+	}
 	if cfg.Host != "0.0.0.0" {
 		t.Fatalf("expected host 0.0.0.0, got %q", cfg.Host)
 	}

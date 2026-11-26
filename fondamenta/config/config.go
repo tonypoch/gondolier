@@ -59,15 +59,16 @@ type Config struct {
 	SessionSecret    string `json:"sessionSecret,omitempty"`
 
 	// Public Piazza URL and notification channel credentials (Campanile)
-	PublicURL        string `json:"publicUrl,omitempty"`
-	SMTPHost         string `json:"smtpHost,omitempty"`
-	SMTPPort         int    `json:"smtpPort,omitempty"`
-	SMTPUsername     string `json:"smtpUsername,omitempty"`
-	SMTPPassword     string `json:"smtpPassword,omitempty"`
-	SMTPFrom         string `json:"smtpFrom,omitempty"`
-	SMTPTLSMode      string `json:"smtpTlsMode,omitempty"` // starttls, tls, none
-	TelegramBotToken string `json:"telegramBotToken,omitempty"`
-	TelegramBaseURL  string `json:"telegramBaseUrl,omitempty"`
+	PublicURL          string `json:"publicUrl,omitempty"`
+	SMTPHost           string `json:"smtpHost,omitempty"`
+	SMTPPort           int    `json:"smtpPort,omitempty"`
+	SMTPUsername       string `json:"smtpUsername,omitempty"`
+	SMTPPassword       string `json:"smtpPassword,omitempty"`
+	SMTPFrom           string `json:"smtpFrom,omitempty"`
+	SMTPTLSMode        string `json:"smtpTlsMode,omitempty"` // starttls, tls, none
+	TelegramBotToken   string `json:"telegramBotToken,omitempty"`
+	TelegramBaseURL    string `json:"telegramBaseUrl,omitempty"`
+	ShutdownTimeoutSec int    `json:"shutdownTimeoutSec,omitempty"`
 
 	ArchivioURL  string `json:"archivioUrl"`
 	VaporettoURL string `json:"vaporettoUrl"`
@@ -132,6 +133,7 @@ func Default() Config {
 		TLSCAFile:              envStr("GONDOLIER_TLS_CA_FILE", ""),
 		TLSClientAuth:          envStr("GONDOLIER_TLS_CLIENT_AUTH", "none"),
 		AncoraIntervalMs:       envInt("GONDOLIER_ANCORA_INTERVAL_MS", 5000),
+		ShutdownTimeoutSec:     envInt("GONDOLIER_SHUTDOWN_TIMEOUT_SEC", 5),
 		DockerRegistryURL:      envStr("GONDOLIER_DOCKER_REGISTRY_URL", ""),
 		DockerRegistryPullHost: envStr("GONDOLIER_DOCKER_REGISTRY_PULL_HOST", ""),
 		DockerPollIntervalSec:  envInt("GONDOLIER_DOCKER_POLL_INTERVAL_SEC", 5),

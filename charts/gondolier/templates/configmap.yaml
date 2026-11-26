@@ -35,6 +35,7 @@ data:
   GONDOLIER_TLS_CLIENT_AUTH: {{ default "require" .Values.tls.clientAuth | quote }}
   {{- end }}
   GONDOLIER_ANCORA_INTERVAL_MS: {{ .Values.globalConfig.ancoraIntervalMs | quote }}
+  GONDOLIER_SHUTDOWN_TIMEOUT_SEC: {{ default 5 .Values.globalConfig.shutdownTimeoutSec | quote }}
   GONDOLIER_OIDC_ENABLED: {{ .Values.oidc.enabled | quote }}
   GONDOLIER_OIDC_PROVIDER_TYPE: {{ .Values.oidc.providerType | quote }}
   GONDOLIER_OIDC_ISSUER_URL: {{ .Values.oidc.issuerUrl | quote }}
