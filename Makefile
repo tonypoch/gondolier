@@ -1,12 +1,17 @@
 BINARY := bin/gondolier
+GDL_BINARY := bin/gdl
 
-.PHONY: all build test vet run compose-up compose-down compose-test clean
+.PHONY: all build build-gdl test vet run compose-up compose-down compose-test clean
 
 all: build
 
-build:
+build: build-gdl
 	@mkdir -p bin
 	go build -o $(BINARY) ./cmd/gondolier
+
+build-gdl:
+	@mkdir -p bin
+	go build -o $(GDL_BINARY) ./cmd/gdl
 
 test:
 	go test -race -v ./...

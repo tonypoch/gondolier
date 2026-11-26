@@ -2,7 +2,8 @@ FROM golang:1.24-alpine AS builder
 WORKDIR /src
 COPY go.mod ./
 COPY . .
-RUN CGO_ENABLED=0 go build -o /out/gondolier ./cmd/gondolier
+RUN CGO_ENABLED=0 go build -o /out/gondolier ./cmd/gondolier \
+    && CGO_ENABLED=0 go build -o /out/gdl ./cmd/gdl
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates curl jq bash helm kustomize \
@@ -10,6 +11,7 @@ RUN apk add --no-cache ca-certificates curl jq bash helm kustomize \
     && mkdir -p /var/lib/gondolier \
     && chown 1000:1000 /var/lib/gondolier
 COPY --from=builder /out/gondolier /usr/local/bin/gondolier
+COPY --from=builder /out/gdl /usr/local/bin/gdl
 USER 1000:1000
 ENV GONDOLIER_HOST=0.0.0.0
 ENV GONDOLIER_DATA_DIR=/var/lib/gondolier
