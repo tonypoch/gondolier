@@ -21,8 +21,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-          cache: true
+          go-version: stable
+          cache: false
 
       - name: Install Syft for SBOM generation
         uses: anchore/sbom-action/download-syft@v0
@@ -75,6 +75,24 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
+
+      - name: Build local image for Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: gondolier:trivy-scan
+
+      - name: Scan image with Trivy (fail on HIGH/CRITICAL)
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:latest image \
+            --exit-code 1 \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            gondolier:trivy-scan
 
       - name: Build and push multi-arch image with SBOM & provenance
         id: build
