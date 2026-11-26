@@ -420,3 +420,17 @@ Administrators can export and restore all Archivio collections through Dogana (`
    ./bin/gondolier cli backup pg-restore pg-backup.json --replace
    ```
 5. To run scheduled backups in Kubernetes, set `backup.enabled=true` in Helm values to deploy a `CronJob` and backup PVC.
+
+---
+
+## 9. Releases and Distribution
+Tagging a semantic version (`v*`) triggers `.github/workflows/release.yml`:
+1. **Binaries & SBOMs:** GoReleaser (`.goreleaser.yaml`) builds `gondolier` and `gdl` for `linux`, `darwin`, and `windows` (`amd64`, `arm64`), generates SPDX SBOMs, and signs `checksums.txt` via keyless Cosign OIDC.
+2. **Multi-Arch Container Image:** Builds and pushes `linux/amd64` and `linux/arm64` images to `ghcr.io/<owner>/gondolier` with SBOM/provenance attestations and Cosign signature.
+3. **Helm Chart (OCI):** Packages and publishes `charts/gondolier` to `oci://ghcr.io/<owner>/charts/gondolier`.
+
+Create a release:
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
