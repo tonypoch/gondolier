@@ -110,6 +110,11 @@ func Wrap(serviceName string, h http.Handler) http.Handler {
 			return
 		}
 
+		if err := VerifyInternalRequest(serviceName, r); err != nil {
+			WriteError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes())
 		}

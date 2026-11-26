@@ -154,6 +154,11 @@ Table 2 lists the environment variables that control platform security.
 | `GONDOLIER_TLS_KEY_FILE` | — | Path to the PEM-encoded TLS private key (hot-reloaded on change). |
 | `GONDOLIER_TLS_CA_FILE` | — | Path to the PEM-encoded CA bundle used to verify peer and server certificates. |
 | `GONDOLIER_TLS_CLIENT_AUTH` | `none` | Client certificate verification mode: `none`, `request`, or `require`. |
+| `GONDOLIER_ENCRYPTION_KEY` | — | Master key for AES-256-GCM at-rest encryption of cloud account secrets in Vaporetto (store in a Secret). |
+| `GONDOLIER_ENCRYPTION_OLD_KEYS` | — | Comma-separated previous master keys for zero-downtime decryption during key rotation. |
+| `GONDOLIER_INTERNAL_AUTH_SECRET` | — | Shared HMAC-SHA256 secret signing all internal service-to-service HTTP requests (store in a Secret). |
+| `GONDOLIER_MURANO_ALLOW_LOCAL_PATHS` | `false` | Allows `chartPath` host filesystem paths in Murano (disabled by default to prevent host file reads). |
+| `GONDOLIER_MURANO_ALLOWED_BASE_DIR` | — | Restricts Murano local `chartPath` to a specific base directory when local paths are enabled. |
 
 ### 3.3 Enable TLS / mTLS in Docker Compose
 1. Generate a CA certificate and service certificates in a local `./certs` directory (`ca.crt`, `tls.crt`, `tls.key`).

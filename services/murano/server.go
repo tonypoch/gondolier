@@ -275,6 +275,12 @@ func (s *Server) handleBakeManifest(w http.ResponseWriter, r *http.Request) {
 }
 
 func runHelmTemplate(ctx context.Context, req model.ManifestBakeRequest) (string, error) {
+	if err := validateLocalChartPath(req.ChartPath); err != nil {
+		return "", err
+	}
+	if err := validateHelmRepoURL(req.RepoURL); err != nil {
+		return "", err
+	}
 	tmpDir, err := os.MkdirTemp("", "murano-helm-*")
 	if err != nil {
 		return "", err
@@ -351,24 +357,32 @@ spec:
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		if err := validateOverrideKey(k); err != nil {
+			return "", err
+		}
 		args = append(args, "--set", fmt.Sprintf("%s=%v", k, req.Overrides[k]))
 	}
 
-	out, execErr := exec.CommandContext(ctx, "helm", args...).CombinedOutput()
+	out, execErr := runCommandSandboxed(ctx, tmpDir, "helm", args...)
 	if execErr != nil {
-		return "", fmt.Errorf("helm template failed: %s", strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("helm template failed: %w", execErr)
 	}
-	return string(out), nil
+	return out, nil
 }
 
 func runKustomizeBuild(ctx context.Context, req model.ManifestBakeRequest) (string, error) {
+	if err := validateLocalChartPath(req.ChartPath); err != nil {
+		return "", err
+	}
 	targetDir := req.ChartPath
+	workDir := targetDir
 	if targetDir == "" || len(req.Files) > 0 {
 		tmpDir, err := os.MkdirTemp("", "murano-kustomize-*")
 		if err != nil {
 			return "", err
 		}
 		defer os.RemoveAll(tmpDir)
+		workDir = tmpDir
 
 		files := req.Files
 		if len(files) == 0 {
@@ -423,11 +437,11 @@ spec:
 		targetDir = tmpDir
 	}
 
-	out, execErr := exec.CommandContext(ctx, "kustomize", "build", targetDir).CombinedOutput()
+	out, execErr := runCommandSandboxed(ctx, workDir, "kustomize", "build", "--load-restrictor=LoadRestrictionsRootOnly", targetDir)
 	if execErr != nil {
-		return "", fmt.Errorf("kustomize build failed: %s", strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("kustomize build failed: %w", execErr)
 	}
-	return string(out), nil
+	return out, nil
 }
 
 func writeFilesSafe(baseDir string, files map[string]string) error {

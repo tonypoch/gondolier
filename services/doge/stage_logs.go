@@ -11,6 +11,7 @@ import (
 
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
+	"gondolier/fondamenta/secretscrub"
 )
 
 const maxStageLogs = 500
@@ -31,7 +32,7 @@ func (s *Server) appendStageLog(execID, stageID, level, message, taskID string) 
 	entry := model.StageLog{
 		Timestamp: model.NowMillis(),
 		Level:     lvl,
-		Message:   message,
+		Message:   secretscrub.Scrub(message),
 		TaskID:    taskID,
 	}
 

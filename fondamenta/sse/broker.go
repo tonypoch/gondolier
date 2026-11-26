@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/tlsx"
 )
 
@@ -158,6 +159,7 @@ func (b *Broker) consumeOnce(ctx context.Context, cli *http.Client, streamURL st
 		return
 	}
 	req.Header.Set("Accept", "text/event-stream")
+	httpx.SignInternalRequest(req)
 	resp, err := cli.Do(req)
 	if err != nil {
 		return

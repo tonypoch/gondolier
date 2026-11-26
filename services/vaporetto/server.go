@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"gondolier/fondamenta/crypto"
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
 	"gondolier/fondamenta/storage"
@@ -150,8 +151,19 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func redactAccount(acc model.Account) model.Account {
+	acc.BearerToken = ""
+	acc.Kubeconfig = ""
+	return acc
+}
+
 func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, s.accounts.List())
+	all := s.accounts.List()
+	redacted := make([]model.Account, len(all))
+	for i, acc := range all {
+		redacted[i] = redactAccount(acc)
+	}
+	httpx.WriteJSON(w, http.StatusOK, redacted)
 }
 
 func (s *Server) handleGetAccount(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +172,7 @@ func (s *Server) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, "account not found")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, acc)
+	httpx.WriteJSON(w, http.StatusOK, redactAccount(acc))
 }
 
 func (s *Server) handleUpsertAccount(w http.ResponseWriter, r *http.Request) {
@@ -179,11 +191,27 @@ func (s *Server) handleUpsertAccount(w http.ResponseWriter, r *http.Request) {
 	if acc.Type == "" {
 		acc.Type = acc.CloudProvider
 	}
+	if acc.BearerToken != "" {
+		sealed, err := crypto.SealFromEnv(acc.BearerToken)
+		if err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "encrypt bearerToken: "+err.Error())
+			return
+		}
+		acc.BearerToken = sealed
+	}
+	if acc.Kubeconfig != "" {
+		sealed, err := crypto.SealFromEnv(acc.Kubeconfig)
+		if err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "encrypt kubeconfig: "+err.Error())
+			return
+		}
+		acc.Kubeconfig = sealed
+	}
 	if err := s.accounts.PutNoHistory(acc.Name, acc); err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, acc)
+	httpx.WriteJSON(w, http.StatusOK, redactAccount(acc))
 }
 
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/tlsx"
 	"gondolier/fondamenta/trace"
 )
@@ -65,6 +66,7 @@ func (c *Client) DoJSONWithHeaders(ctx context.Context, method, path string, in 
 		req.Header.Set(k, v)
 	}
 	trace.Inject(ctx, req.Header)
+	httpx.SignInternalRequest(req)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

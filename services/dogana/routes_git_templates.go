@@ -63,6 +63,7 @@ func (s *Server) handleRawWebhookProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Header.Set(httpx.HeaderUser, httpx.UserFromRequest(r))
 	trace.Inject(r.Context(), req.Header)
+	httpx.SignInternalRequest(req)
 
 	resp, err := s.campanile.HTTPClient.Do(req)
 	if err != nil {

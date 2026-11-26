@@ -46,6 +46,8 @@ secrets:
   gitWebhookSecret: ""
   smtpPassword: ""
   telegramBotToken: ""
+  encryptionKey: ""
+  internalAuthSecret: ""
 
 # Optional ExternalSecret (external-secrets.io/v1beta1)
 externalSecrets:

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"gondolier/fondamenta/crypto"
 	"gondolier/fondamenta/model"
 )
 
@@ -60,7 +61,10 @@ type k8sClient struct {
 
 func newK8sClient(acc model.Account) (*k8sClient, error) {
 	baseURL := strings.TrimRight(acc.APIServerURL, "/")
-	token := acc.BearerToken
+	token, err := crypto.OpenFromEnv(acc.BearerToken)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt account %q bearerToken: %w", acc.Name, err)
+	}
 	tokenFile := ""
 	caFile := acc.CAFile
 
