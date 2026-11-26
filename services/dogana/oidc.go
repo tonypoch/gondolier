@@ -70,12 +70,14 @@ type oidcProvider struct {
 	discovery *oidcDiscovery
 	jwks      *jwksDoc
 	jwksExp   time.Time
+	revoked   map[string]int64
 }
 
 func newOIDCProvider(cfg config.Config) *oidcProvider {
 	return &oidcProvider{
 		cfg:        cfg,
 		httpClient: &http.Client{Timeout: 10 * time.Second},
+		revoked:    make(map[string]int64),
 	}
 }
 
@@ -252,7 +254,11 @@ func (p *oidcProvider) verifyIDToken(ctx context.Context, rawJWT string) (map[st
 	}
 
 	now := time.Now().Unix()
-	if expF, ok := claims["exp"].(float64); ok && int64(expF) < now {
+	expF, hasExp := claims["exp"].(float64)
+	if !hasExp {
+		return nil, fmt.Errorf("JWT missing required exp claim")
+	}
+	if int64(expF) < now {
 		return nil, fmt.Errorf("JWT expired")
 	}
 	if p.cfg.OIDCIssuerURL != "" {
@@ -409,7 +415,35 @@ func (p *oidcProvider) signSession(sp sessionPayload) (string, error) {
 	return b64 + "." + sig, nil
 }
 
+func (p *oidcProvider) revokeSession(tok string, exp int64) {
+	if tok == "" {
+		return
+	}
+	now := time.Now().Unix()
+	p.mu.Lock()
+	if p.revoked == nil {
+		p.revoked = make(map[string]int64)
+	}
+	for k, v := range p.revoked {
+		if v < now {
+			delete(p.revoked, k)
+		}
+	}
+	p.revoked[tok] = exp
+	p.mu.Unlock()
+}
+
+func (p *oidcProvider) isSessionRevoked(tok string) bool {
+	p.mu.RLock()
+	exp, ok := p.revoked[tok]
+	p.mu.RUnlock()
+	return ok && exp >= time.Now().Unix()
+}
+
 func (p *oidcProvider) verifySession(tok string) (sessionPayload, error) {
+	if p.isSessionRevoked(tok) {
+		return sessionPayload{}, fmt.Errorf("session revoked")
+	}
 	parts := strings.Split(tok, ".")
 	if len(parts) != 2 {
 		return sessionPayload{}, fmt.Errorf("malformed session token")
@@ -647,6 +681,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	secureCookie := httpx.IsHTTPS(r) || (s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "")
+	if c, err := r.Cookie(cookieSession); err == nil && c.Value != "" {
+		if sp, verr := s.oidc.verifySession(c.Value); verr == nil {
+			s.oidc.revokeSession(c.Value, sp.Exp)
+		}
+	}
 	s.recordAudit(r, nil, "POST /auth/logout", httpx.UserFromRequest(r), http.StatusOK, "logout")
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieSession,

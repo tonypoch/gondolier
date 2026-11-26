@@ -30,8 +30,17 @@ func EvalString(input string, ctx map[string]any) (string, error) {
 	return out, evalErr
 }
 
+const maxEvalDepth = 32
+
 // EvalAny recursively evaluates pipeline expressions inside strings, slices, and maps.
 func EvalAny(v any, ctx map[string]any) (any, error) {
+	return evalAnyDepth(v, ctx, 0)
+}
+
+func evalAnyDepth(v any, ctx map[string]any, depth int) (any, error) {
+	if depth > maxEvalDepth {
+		return nil, fmt.Errorf("expression evaluation depth limit (%d) exceeded", maxEvalDepth)
+	}
 	switch x := v.(type) {
 	case string:
 		trimmed := strings.TrimSpace(x)
@@ -43,7 +52,7 @@ func EvalAny(v any, ctx map[string]any) (any, error) {
 	case map[string]any:
 		res := make(map[string]any, len(x))
 		for k, val := range x {
-			ev, err := EvalAny(val, ctx)
+			ev, err := evalAnyDepth(val, ctx, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -53,7 +62,7 @@ func EvalAny(v any, ctx map[string]any) (any, error) {
 	case []any:
 		res := make([]any, len(x))
 		for i, val := range x {
-			ev, err := EvalAny(val, ctx)
+			ev, err := evalAnyDepth(val, ctx, depth+1)
 			if err != nil {
 				return nil, err
 			}

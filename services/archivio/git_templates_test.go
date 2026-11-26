@@ -15,7 +15,7 @@ import (
 
 func TestPipelineAsCodeGitHubSyncAndManagedConflict(t *testing.T) {
 	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
-	t.Setenv("TEST_GH_TOKEN", "ghp_test_token")
+	t.Setenv("GONDOLIER_GIT_TOKEN_TEST_GH", "ghp_test_token")
 
 	var mu sync.Mutex
 	files := map[string]string{
@@ -57,7 +57,7 @@ func TestPipelineAsCodeGitHubSyncAndManagedConflict(t *testing.T) {
 		Provider:    "github",
 		Slug:        "acme/billing",
 		Branch:      "main",
-		TokenRef:    "TEST_GH_TOKEN",
+		TokenRef:    "TEST_GH",
 		APIBaseURL:  fakeGH.URL,
 	})
 	rec := httptest.NewRecorder()
@@ -124,7 +124,7 @@ func TestPipelineAsCodeGitHubSyncAndManagedConflict(t *testing.T) {
 
 func TestPipelineAsCodeGitLabSync(t *testing.T) {
 	t.Setenv("GONDOLIER_EGRESS_ALLOW_CIDRS", "127.0.0.0/8,::1/128")
-	t.Setenv("TEST_GL_TOKEN", "glpat-xyz")
+	t.Setenv("GONDOLIER_GIT_TOKEN_TEST_GL", "glpat-xyz")
 
 	fakeGL := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("PRIVATE-TOKEN") != "glpat-xyz" {
@@ -153,7 +153,7 @@ func TestPipelineAsCodeGitLabSync(t *testing.T) {
 		Application: "orders",
 		Provider:    "gitlab",
 		Slug:        "group/orders",
-		TokenRef:    "TEST_GL_TOKEN",
+		TokenRef:    "TEST_GL",
 		APIBaseURL:  fakeGL.URL,
 	})
 	rec := httptest.NewRecorder()

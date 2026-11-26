@@ -121,7 +121,22 @@ func (s *Server) handleListPipelineRepos(w http.ResponseWriter, r *http.Request)
 	if r.URL.RawQuery != "" {
 		q = "?" + r.URL.RawQuery
 	}
-	s.proxyJSON(w, r, s.archivio, http.MethodGet, "/pipelineRepos"+q)
+	var repos []model.PipelineRepository
+	if err := s.archivio.DoJSON(r.Context(), http.MethodGet, "/pipelineRepos"+q, nil, &repos); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if !s.cfg.ConsiglioEnabled {
+		httpx.WriteJSON(w, http.StatusOK, repos)
+		return
+	}
+	filtered := make([]model.PipelineRepository, 0, len(repos))
+	for _, repo := range repos {
+		if repo.Application == "" || s.checkConsiglioApp(r, repo.Application, model.AuthRead) == nil {
+			filtered = append(filtered, repo)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, filtered)
 }
 
 func (s *Server) handleSavePipelineRepo(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +144,18 @@ func (s *Server) handleSavePipelineRepo(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleGetPipelineRepo(w http.ResponseWriter, r *http.Request) {
-	s.proxyJSON(w, r, s.archivio, http.MethodGet, "/pipelineRepos/"+url.PathEscape(r.PathValue("id")))
+	var repo model.PipelineRepository
+	if err := s.archivio.DoJSON(r.Context(), http.MethodGet, "/pipelineRepos/"+url.PathEscape(r.PathValue("id")), nil, &repo); err != nil {
+		httpx.WriteError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if s.cfg.ConsiglioEnabled && repo.Application != "" {
+		if err := s.checkConsiglioApp(r, repo.Application, model.AuthRead); err != nil {
+			httpx.WriteError(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, repo)
 }
 
 func (s *Server) handleDeletePipelineRepo(w http.ResponseWriter, r *http.Request) {

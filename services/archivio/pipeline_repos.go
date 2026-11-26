@@ -121,16 +121,39 @@ func (s *Server) handleSyncPipelineRepo(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
+func resolveGitTokenRef(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", nil
+	}
+	var b strings.Builder
+	for _, r := range strings.ToUpper(ref) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	norm := strings.Trim(b.String(), "_")
+	if norm == "" {
+		return "", fmt.Errorf("invalid tokenRef %q", ref)
+	}
+	// Only allow env vars under the dedicated GONDOLIER_GIT_TOKEN_ prefix to prevent arbitrary env secret exfiltration.
+	if !strings.HasPrefix(norm, "GONDOLIER_GIT_TOKEN_") {
+		norm = "GONDOLIER_GIT_TOKEN_" + norm
+	}
+	return os.Getenv(norm), nil
+}
+
 func (s *Server) syncPipelineRepo(ctx context.Context, repo model.PipelineRepository, commitHint string) (map[string]any, error) {
-	token := ""
-	if repo.TokenRef != "" {
-		token = os.Getenv(repo.TokenRef)
+	token, err := resolveGitTokenRef(repo.TokenRef)
+	if err != nil {
+		return nil, err
 	}
 
 	var (
 		files  []fetchedPipelineFile
 		commit string
-		err    error
 	)
 	switch strings.ToLower(repo.Provider) {
 	case "github":

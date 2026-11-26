@@ -446,7 +446,7 @@ spec:
 
 func writeFilesSafe(baseDir string, files map[string]string) error {
 	cleanBase := filepath.Clean(baseDir)
-	if err := os.MkdirAll(cleanBase, 0o755); err != nil {
+	if err := os.MkdirAll(cleanBase, 0o700); err != nil {
 		return err
 	}
 	for rel, content := range files {
@@ -454,10 +454,10 @@ func writeFilesSafe(baseDir string, files map[string]string) error {
 		if dst != cleanBase && !strings.HasPrefix(dst, cleanBase+string(os.PathSeparator)) {
 			return fmt.Errorf("invalid file path in manifest bundle: %s", rel)
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(dst, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(dst, []byte(content), 0o600); err != nil {
 			return err
 		}
 	}

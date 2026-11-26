@@ -963,11 +963,11 @@ async function onGlobalSearch(q) {
   const res = await api('/search?q=' + encodeURIComponent(q));
   const hits = (res && res[0] && res[0].results) || [];
   if (!hits.length) {
-    box.innerHTML = `<div class="search-item muted">No matches for "${q}"</div>`;
+    box.innerHTML = `<div class="search-item muted">No matches for "${escapeHtml(q)}"</div>`;
   } else {
     box.innerHTML = hits.map(h => `
-      <div class="search-item" onclick="jumpToHit('${h.application||''}')">
-        <strong>${h.name}</strong> <span class="muted">(${h.type} · ${h.account}/${h.region})</span>
+      <div class="search-item" onclick="jumpToHit('${escapeHtml(h.application||'')}')">
+        <strong>${escapeHtml(h.name)}</strong> <span class="muted">(${escapeHtml(h.type)} · ${escapeHtml(h.account)}/${escapeHtml(h.region)})</span>
       </div>
     `).join('');
   }
@@ -1026,11 +1026,11 @@ async function refreshAll() {
 
     // Apps table
     document.getElementById('appsTable').innerHTML = cachedApps.map(a => `
-      <tr style="cursor:pointer;" onclick="currentApp='${a.name}'; switchView('pipelines');">
-        <td><strong style="color:var(--gdl-primary);">${a.name}</strong></td>
-        <td>${a.email || '-'}</td>
-        <td>${a.cloudProviders || '-'}</td>
-        <td>${a.description || '-'}</td>
+      <tr style="cursor:pointer;" onclick="currentApp='${escapeHtml(a.name)}'; switchView('pipelines');">
+        <td><strong style="color:var(--gdl-primary);">${escapeHtml(a.name)}</strong></td>
+        <td>${escapeHtml(a.email || '-')}</td>
+        <td>${escapeHtml(a.cloudProviders || '-')}</td>
+        <td>${escapeHtml(a.description || '-')}</td>
         <td class="muted">${a.updateTs ? new Date(a.updateTs).toLocaleTimeString() : '-'}</td>
       </tr>
     `).join('') || '<tr><td colspan="5" class="muted">No applications configured.</td></tr>';
@@ -1383,7 +1383,7 @@ function renderClustersView() {
   const rollupEl = document.getElementById('clustersRollup');
   const keys = Object.keys(groups).sort();
   if (!keys.length) {
-    rollupEl.innerHTML = `<div class="gdl-panel"><div class="gdl-panel-body muted">No Server Groups deployed for application "${currentApp}". Use the left rail to deploy one.</div></div>`;
+    rollupEl.innerHTML = `<div class="gdl-panel"><div class="gdl-panel-body muted">No Server Groups deployed for application "${escapeHtml(currentApp)}". Use the left rail to deploy one.</div></div>`;
   } else {
     rollupEl.innerHTML = keys.map(k => {
       const sgs = groups[k].sort((a, b) => b.sequence - a.sequence);
@@ -1391,20 +1391,20 @@ function renderClustersView() {
       return `
         <div class="cluster-Pod">
           <div class="cluster-pod-header">
-            <div class="row">${accountTag(head.account)} <span>Cluster: ${head.cluster}</span></div>
-            <button class="btn btn-default btn-xs" onclick="rollbackCluster('${head.application}','${head.account}','${head.region}','${head.cluster}')">↺ Rollback Cluster</button>
+            <div class="row">${accountTag(escapeHtml(head.account))} <span>Cluster: ${escapeHtml(head.cluster)}</span></div>
+            <button class="btn btn-default btn-xs" onclick="rollbackCluster('${escapeHtml(head.application)}','${escapeHtml(head.account)}','${escapeHtml(head.region)}','${escapeHtml(head.cluster)}')">↺ Rollback Cluster</button>
           </div>
           ${sgs.map(sg => {
             const sk = `${sg.account}/${sg.region}/${sg.name}`;
             if (!selectedSGKey) selectedSGKey = sk;
             const chiclets = (sg.instances || []).map(i =>
-              `<span class="chiclet ${sg.disabled ? 'Disabled' : i.healthState}" title="${i.id} (${i.privateIp}) - ${i.healthState}"></span>`
+              `<span class="chiclet ${sg.disabled ? 'Disabled' : escapeHtml(i.healthState)}" title="${escapeHtml(i.id)} (${escapeHtml(i.privateIp)}) - ${escapeHtml(i.healthState)}"></span>`
             ).join('');
             return `
-              <div class="sg-row ${selectedSGKey===sk?'active':''}" onclick="selectSG('${sk}')">
+              <div class="sg-row ${selectedSGKey===sk?'active':''}" onclick="selectSG('${escapeHtml(sk)}')">
                 <div>
-                  <div><strong>${sg.name}</strong> <span class="muted">(${sg.region})</span> ${sg.disabled ? statusPill('DISABLED') : statusPill('UP')}</div>
-                  <div class="muted" style="font-size:11.5px; margin-top:2px;">Image: <code>${sg.image || '-'}</code></div>
+                  <div><strong>${escapeHtml(sg.name)}</strong> <span class="muted">(${escapeHtml(sg.region)})</span> ${sg.disabled ? statusPill('DISABLED') : statusPill('UP')}</div>
+                  <div class="muted" style="font-size:11.5px; margin-top:2px;">Image: <code>${escapeHtml(sg.image || '-')}</code></div>
                   <div class="chiclets">${chiclets || '<span class="muted" style="font-size:11px;">0 instances</span>'}</div>
                 </div>
                 <div style="text-align:right;">
@@ -1436,23 +1436,23 @@ function renderSGInspector() {
   pane.innerHTML = `
     <div style="border-bottom:1px solid var(--gdl-border); padding-bottom:10px; margin-bottom:12px;">
       <div class="row" style="justify-content:space-between;">
-        <strong style="font-size:14px;">${sg.name}</strong>
+        <strong style="font-size:14px;">${escapeHtml(sg.name)}</strong>
         ${sg.disabled ? statusPill('DISABLED') : statusPill('UP')}
       </div>
-      <div class="muted" style="margin-top:4px;">${accountTag(sg.account)} · ${sg.region} · ${sg.cloudProvider}</div>
+      <div class="muted" style="margin-top:4px;">${accountTag(escapeHtml(sg.account))} · ${escapeHtml(sg.region)} · ${escapeHtml(sg.cloudProvider)}</div>
     </div>
 
     <div style="font-weight:700; font-size:11px; color:var(--gdl-muted); margin-bottom:6px;">SERVER GROUP ACTIONS</div>
     <div class="row" style="margin-bottom:14px;">
-      <button class="btn btn-default btn-xs" onclick="sgResize('${sg.account}','${sg.region}','${sg.name}',${(sg.capacity?.desired||1)+1})">Resize +1</button>
-      ${(sg.capacity?.desired||0) > 0 ? `<button class="btn btn-default btn-xs" onclick="sgResize('${sg.account}','${sg.region}','${sg.name}',${sg.capacity.desired-1})">Resize -1</button>` : ''}
-      <button class="btn btn-default btn-xs" onclick="sgOp('${sg.disabled?'enableServerGroup':'disableServerGroup'}','${sg.account}','${sg.region}','${sg.name}')">${sg.disabled?'Enable':'Disable'}</button>
-      <button class="btn btn-err btn-xs" onclick="sgOp('destroyServerGroup','${sg.account}','${sg.region}','${sg.name}')">Destroy</button>
+      <button class="btn btn-default btn-xs" onclick="sgResize('${escapeHtml(sg.account)}','${escapeHtml(sg.region)}','${escapeHtml(sg.name)}',${(sg.capacity?.desired||1)+1})">Resize +1</button>
+      ${(sg.capacity?.desired||0) > 0 ? `<button class="btn btn-default btn-xs" onclick="sgResize('${escapeHtml(sg.account)}','${escapeHtml(sg.region)}','${escapeHtml(sg.name)}',${sg.capacity.desired-1})">Resize -1</button>` : ''}
+      <button class="btn btn-default btn-xs" onclick="sgOp('${sg.disabled?'enableServerGroup':'disableServerGroup'}','${escapeHtml(sg.account)}','${escapeHtml(sg.region)}','${escapeHtml(sg.name)}')">${sg.disabled?'Enable':'Disable'}</button>
+      <button class="btn btn-err btn-xs" onclick="sgOp('destroyServerGroup','${escapeHtml(sg.account)}','${escapeHtml(sg.region)}','${escapeHtml(sg.name)}')">Destroy</button>
     </div>
 
     <div style="font-weight:700; font-size:11px; color:var(--gdl-muted); margin-bottom:6px;">CAPACITY &amp; ARTIFACT</div>
     <table style="margin-bottom:14px;">
-      <tr><td class="muted">Image</td><td><code>${sg.image || '-'}</code></td></tr>
+      <tr><td class="muted">Image</td><td><code>${escapeHtml(sg.image || '-')}</code></td></tr>
       <tr><td class="muted">Desired / Min / Max</td><td><strong>${sg.capacity?.desired}</strong> / ${sg.capacity?.min} / ${sg.capacity?.max}</td></tr>
       <tr><td class="muted">Created</td><td>${new Date(sg.createdTime).toLocaleTimeString()}</td></tr>
     </table>

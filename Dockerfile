@@ -5,8 +5,12 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o /out/gondolier ./cmd/gondolier
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates curl jq bash helm kustomize
+RUN apk add --no-cache ca-certificates curl jq bash helm kustomize \
+    && adduser -D -u 1000 gondolier \
+    && mkdir -p /var/lib/gondolier \
+    && chown 1000:1000 /var/lib/gondolier
 COPY --from=builder /out/gondolier /usr/local/bin/gondolier
+USER 1000:1000
 ENV GONDOLIER_HOST=0.0.0.0
 ENV GONDOLIER_DATA_DIR=/var/lib/gondolier
 VOLUME ["/var/lib/gondolier"]

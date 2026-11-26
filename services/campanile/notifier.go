@@ -181,13 +181,13 @@ func resolveWebhookURL(target NotificationTarget, cfg NotificationConfig) (resol
 			}
 		}
 		norm := normalizeEnvName(ref)
-		if v := strings.TrimSpace(os.Getenv("GONDOLIER_WEBHOOK_" + norm)); v != "" {
+		if !strings.HasPrefix(norm, "GONDOLIER_WEBHOOK_") {
+			norm = "GONDOLIER_WEBHOOK_" + norm
+		}
+		if v := strings.TrimSpace(os.Getenv(norm)); v != "" {
 			return v, "ref:" + ref, nil
 		}
-		if v := strings.TrimSpace(os.Getenv(ref)); v != "" {
-			return v, "ref:" + ref, nil
-		}
-		return "", "ref:" + ref, fmt.Errorf("webhook secret ref %q not found in environment", ref)
+		return "", "ref:" + ref, fmt.Errorf("webhook secret ref %q not found in environment (expected %s)", ref, norm)
 	}
 	if u := strings.TrimSpace(target.WebhookURL); u != "" {
 		return u, maskURL(u), nil

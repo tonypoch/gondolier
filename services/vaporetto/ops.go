@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"gondolier/fondamenta/httpx"
 	"gondolier/fondamenta/model"
@@ -323,11 +325,24 @@ func (s *Server) opDeployManifest(ctx context.Context, p map[string]any, task *m
 	// Optional external kubectl fallback if explicitly requested without API URL.
 	if acc, ok := s.accounts.Get(account); ok && acc.LiveKubectl {
 		if rawYAML := extractRawYAML(p); rawYAML != "" {
-			args := []string{"apply", "-n", namespace, "-f", "-"}
-			if acc.Context != "" {
-				args = append([]string{"--context", acc.Context}, args...)
+			if strings.HasPrefix(namespace, "-") || strings.ContainsAny(namespace, " \t\r\n") {
+				return fmt.Errorf("invalid kubernetes namespace %q", namespace)
 			}
-			cmd := exec.CommandContext(ctx, "kubectl", args...)
+			if strings.HasPrefix(acc.Context, "-") || strings.ContainsAny(acc.Context, " \t\r\n") {
+				return fmt.Errorf("invalid kubernetes context %q", acc.Context)
+			}
+			args := []string{"apply", "--namespace=" + namespace, "-f", "-"}
+			if acc.Context != "" {
+				args = append([]string{"--context=" + acc.Context}, args...)
+			}
+			kCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(kCtx, "kubectl", args...)
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"HOME=" + os.Getenv("HOME"),
+				"KUBECONFIG=" + os.Getenv("KUBECONFIG"),
+			}
 			cmd.Stdin = strings.NewReader(rawYAML)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
