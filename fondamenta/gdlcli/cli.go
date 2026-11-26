@@ -122,7 +122,7 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 
 	case "app", "application":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: %s app <list|get|create|delete> ...", opts.ProgramName)
+			return fmt.Errorf("usage: %s app <list|get|create|delete>", opts.ProgramName)
 		}
 		switch args[1] {
 		case "list":
@@ -173,7 +173,7 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 
 	case "pipeline":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: %s pipeline <list|save|execute|status|logs|approve|cancel> ...", opts.ProgramName)
+			return fmt.Errorf("usage: %s pipeline <list|save|execute|status|logs|approve|cancel>", opts.ProgramName)
 		}
 		switch args[1] {
 		case "list":
@@ -282,7 +282,7 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 
 	case "template":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: %s template <list|save|plan> ...", opts.ProgramName)
+			return fmt.Errorf("usage: %s template <list|save|plan>", opts.ProgramName)
 		}
 		switch args[1] {
 		case "list":
@@ -336,7 +336,7 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 
 	case "repo":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: %s repo <list|sync> ...", opts.ProgramName)
+			return fmt.Errorf("usage: %s repo <list|sync>", opts.ProgramName)
 		}
 		switch args[1] {
 		case "list":
@@ -389,7 +389,7 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 func runConfigCmd(args []string, gf globalFlags, opts Options) error {
 	output := gf.output
 	if len(args) == 0 {
-		return fmt.Errorf("usage: %s config <set-context|use-context|get-contexts|current-context> ...", opts.ProgramName)
+		return fmt.Errorf("usage: %s config <set-context|use-context|get-contexts|current-context>", opts.ProgramName)
 	}
 	lc, err := LoadLocalConfig()
 	if err != nil {
@@ -518,7 +518,7 @@ func runAuditCmd(ctx context.Context, c *client.Client, args []string, output st
 
 func runRolesCmd(ctx context.Context, c *client.Client, args []string, output string, opts Options) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: %s roles <list|set|sync> ...", opts.ProgramName)
+		return fmt.Errorf("usage: %s roles <list|set|sync>", opts.ProgramName)
 	}
 	switch args[0] {
 	case "list":

@@ -244,44 +244,6 @@ func (s *Server) opDestroyServerGroup(p map[string]any, task *model.VaporettoTas
 	return nil
 }
 
-func (s *Server) opRollbackCluster(p map[string]any, task *model.VaporettoTask) error {
-	app := strings.ToLower(strVal(p, "application", ""))
-	account := strVal(p, "credentials", strVal(p, "account", "local-dev"))
-	region := strVal(p, "region", "us-east-1")
-	cluster := strVal(p, "cluster", app)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sgs := s.findClusterServerGroupsLocked(app, account, region, cluster)
-	if len(sgs) < 2 {
-		return fmt.Errorf("cannot rollback cluster %s: fewer than 2 server groups exist", cluster)
-	}
-	sort.Slice(sgs, func(i, j int) bool { return sgs[i].Sequence > sgs[j].Sequence })
-	latest := sgs[0]
-	prev := sgs[1]
-
-	latest.Disabled = true
-	for i := range latest.Instances {
-		latest.Instances[i].HealthState = "OutOfService"
-	}
-	latest.InstanceCounts = countInstances(latest.Instances)
-	_ = s.serverGroups.PutNoHistory(sgKey(latest.Account, latest.Region, latest.Name), latest)
-
-	prev.Disabled = false
-	for i := range prev.Instances {
-		prev.Instances[i].HealthState = "Up"
-	}
-	prev.InstanceCounts = countInstances(prev.Instances)
-	_ = s.serverGroups.PutNoHistory(sgKey(prev.Account, prev.Region, prev.Name), prev)
-
-	s.appendHistory(task, "ROLLBACK", fmt.Sprintf("Rolled back %s -> restored %s and disabled %s", cluster, prev.Name, latest.Name))
-	task.ResultObjects = append(task.ResultObjects, map[string]any{
-		"restoredServerGroup": prev.Name,
-		"disabledServerGroup": latest.Name,
-	})
-	return nil
-}
-
 func (s *Server) opDeployManifest(ctx context.Context, p map[string]any, task *model.VaporettoTask) error {
 	account := strVal(p, "account", strVal(p, "credentials", "k8s-local"))
 	app := strings.ToLower(strVal(p, "monikerApp", strVal(p, "application", "default")))

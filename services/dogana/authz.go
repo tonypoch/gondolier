@@ -53,13 +53,6 @@ type reqAuthInfo struct {
 	roles         []string
 }
 
-func authInfoFromContext(ctx context.Context) reqAuthInfo {
-	if v, ok := ctx.Value(authContextKey{}).(reqAuthInfo); ok {
-		return v
-	}
-	return reqAuthInfo{user: "anonymous"}
-}
-
 func newAuthRateLimiter() *httpx.RateLimiter {
 	rpm := 60.0
 	if raw := strings.TrimSpace(os.Getenv("GONDOLIER_AUTH_RATE_LIMIT")); raw != "" {
