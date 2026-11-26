@@ -1,5 +1,23 @@
 # Gondolier Continuous Delivery Platform
 
+[![CI](https://github.com/tonypoch/gondolier/actions/workflows/ci.yml/badge.svg)](https://github.com/tonypoch/gondolier/actions/workflows/ci.yml)
+[![Release](https://github.com/tonypoch/gondolier/actions/workflows/release.yml/badge.svg)](https://github.com/tonypoch/gondolier/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
+### Quick Install (GHCR / OCI)
+
+- **Helm Chart (OCI):**
+  ```bash
+  helm upgrade --install gondolier oci://ghcr.io/tonypoch/charts/gondolier \
+    --version 1.0.0 -n gondolier --create-namespace
+  ```
+- **Container Image (multi-arch `linux/amd64,linux/arm64`, Trivy-verified & Cosign-signed):**
+  ```bash
+  docker pull ghcr.io/tonypoch/gondolier:1.0.0
+  ```
+- **Standalone CLI (`gdl`) & Server Binaries:** Download prebuilt archives and SPDX SBOMs from [GitHub Releases](https://github.com/tonypoch/gondolier/releases).
+- **Kubernetes Operator:** See [tonypoch/gondolier-operator](https://github.com/tonypoch/gondolier-operator) for declarative `GondolierPlatform` CR lifecycle management.
+
 ## 1. Description
 
 ### 1.1 Purpose
