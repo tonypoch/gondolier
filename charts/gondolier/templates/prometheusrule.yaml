@@ -11,7 +11,7 @@ metadata:
     {{- end }}
 spec:
   groups:
-    - name: gondolier.rules
+    - name: gondolier.availability
       rules:
         - alert: GondolierServiceDown
           expr: gondolier_service_up == 0
@@ -21,6 +21,16 @@ spec:
           annotations:
             summary: "Gondolier service {{ `{{ $labels.service }}` }} is down"
             description: "Microservice {{ `{{ $labels.service }}` }} reported gondolier_service_up == 0 for more than 2 minutes."
+        - alert: GondolierServiceCountDegraded
+          expr: sum(gondolier_service_up) < 11
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gondolier control plane degraded ({{ `{{ $value }}` }}/11 services UP)"
+            description: "Fewer than 11 Gondolier microservices are reporting healthy for more than 3 minutes."
+    - name: gondolier.slo
+      rules:
         - alert: GondolierHighHTTP5xxRate
           expr: |
             (
@@ -34,6 +44,27 @@ spec:
           annotations:
             summary: "High HTTP 5xx rate on {{ `{{ $labels.service }}` }}"
             description: "More than 5% of HTTP requests on {{ `{{ $labels.service }}` }} returned 5xx over the last 5 minutes."
+        - alert: GondolierHighHTTPLatency
+          expr: |
+            (
+              sum by (service) (rate(gondolier_http_request_duration_ms_sum[5m]))
+              /
+              clamp_min(sum by (service) (rate(gondolier_http_request_duration_ms_count[5m])), 1e-6)
+            ) > 500
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High HTTP latency on {{ `{{ $labels.service }}` }}"
+            description: "Average HTTP request latency on {{ `{{ $labels.service }}` }} exceeded 500ms for 5 minutes."
+        - alert: GondolierVaporettoErrors
+          expr: sum(rate(gondolier_http_requests_total{service="vaporetto",status=~"5.."}[5m])) > 0.1
+          for: 3m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Vaporetto deployment engine returning 5xx errors"
+            description: "Vaporetto recorded sustained HTTP 5xx responses over the last 3 minutes; Kubernetes deployments may be failing."
         - alert: GondolierHighPipelineFailureRate
           expr: sum(increase(gondolier_doge_executions_total{status="TERMINAL"}[15m])) >= 3
           for: 5m
@@ -42,6 +73,36 @@ spec:
           annotations:
             summary: "Elevated Doge pipeline failures"
             description: "At least 3 pipeline executions ended in TERMINAL status in the last 15 minutes."
+        - alert: GondolierPipelineSuccessSLOBreach
+          expr: |
+            (
+              sum(increase(gondolier_doge_executions_total{status="SUCCEEDED"}[30m]))
+              /
+              clamp_min(sum(increase(gondolier_doge_executions_total[30m])), 1)
+            ) < 0.90
+            and sum(increase(gondolier_doge_executions_total[30m])) >= 5
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pipeline success SLO breached (<90% over 30m)"
+            description: "Doge pipeline success ratio dropped below 90% across at least 5 executions in the last 30 minutes."
+        - alert: GondolierDogeRecoverySpike
+          expr: sum(increase(gondolier_doge_recovered_executions_total[15m])) >= 3
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Frequent Doge HA execution recoveries"
+            description: "Doge recovered 3 or more interrupted executions in 15 minutes — inspect pod restarts, OOMKills, or PostgreSQL lease timeouts."
+        - alert: GondolierCanaryFailuresSpike
+          expr: sum(increase(gondolier_vedetta_runs_total{classification="Fail"}[30m])) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Elevated Vedetta canary failures"
+            description: "Vedetta classified 3 or more canary runs as Fail within the last 30 minutes."
         - alert: GondolierRegistryPollErrors
           expr: sum by (registry) (increase(gondolier_arsenale_registry_polls_total{status="error"}[10m])) >= 3
           for: 5m
@@ -50,4 +111,12 @@ spec:
           annotations:
             summary: "Arsenale registry poll errors for {{ `{{ $labels.registry }}` }}"
             description: "Arsenale recorded 3 or more Docker Registry v2 polling errors in 10 minutes."
+        - alert: GondolierBackupCronJobFailed
+          expr: kube_job_status_failed{job_name=~".*gondolier.*backup.*"} > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gondolier scheduled backup job failed"
+            description: "Kubernetes backup CronJob {{ `{{ $labels.job_name }}` }} reported a failed job."
 {{- end }}

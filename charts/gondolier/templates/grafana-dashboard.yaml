@@ -14,55 +14,241 @@ data:
   gondolier-overview.json: |
     {
       "uid": "gondolier-overview",
-      "title": "Gondolier Continuous Delivery Overview",
+      "title": "Gondolier Continuous Delivery — SRE & SLO Overview",
       "schemaVersion": 39,
-      "version": 1,
+      "version": 2,
       "refresh": "15s",
-      "tags": ["gondolier", "cd"],
+      "time": { "from": "now-1h", "to": "now" },
+      "tags": ["gondolier", "cd", "sre"],
+      "templating": {
+        "list": [
+          {
+            "name": "datasource",
+            "type": "datasource",
+            "query": "prometheus",
+            "current": { "text": "Prometheus", "value": "Prometheus" }
+          },
+          {
+            "name": "service",
+            "type": "query",
+            "datasource": { "type": "prometheus", "uid": "${datasource}" },
+            "query": "label_values(gondolier_service_up, service)",
+            "includeAll": true,
+            "multi": true,
+            "current": { "text": "All", "value": "$__all" }
+          }
+        ]
+      },
       "panels": [
         {
           "id": 1,
           "type": "stat",
           "title": "Services UP",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "red", "value": null },
+                  { "color": "yellow", "value": 9 },
+                  { "color": "green", "value": 11 }
+                ]
+              }
+            }
+          },
           "targets": [
             { "expr": "sum(gondolier_service_up)", "legendFormat": "UP" }
           ]
         },
         {
           "id": 2,
-          "type": "timeseries",
-          "title": "HTTP Request Rate by Service",
-          "gridPos": { "x": 6, "y": 0, "w": 10, "h": 8 },
+          "type": "stat",
+          "title": "Pipeline Success Rate (1h)",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "red", "value": null },
+                  { "color": "yellow", "value": 90 },
+                  { "color": "green", "value": 98 }
+                ]
+              }
+            }
+          },
           "targets": [
-            { "expr": "sum by (service) (rate(gondolier_http_requests_total[5m]))", "legendFormat": "{{ `{{service}}` }}" }
+            {
+              "expr": "100 * sum(increase(gondolier_doge_executions_total{status=\"SUCCEEDED\"}[1h])) / clamp_min(sum(increase(gondolier_doge_executions_total[1h])), 1)",
+              "legendFormat": "Success %"
+            }
           ]
         },
         {
           "id": 3,
-          "type": "timeseries",
-          "title": "HTTP 5xx Error Rate",
-          "gridPos": { "x": 16, "y": 0, "w": 8, "h": 8 },
+          "type": "stat",
+          "title": "HTTP 5xx Ratio (5m)",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 1 },
+                  { "color": "red", "value": 5 }
+                ]
+              }
+            }
+          },
           "targets": [
-            { "expr": "sum by (service) (rate(gondolier_http_requests_total{status=~\"5..\"}[5m]))", "legendFormat": "{{ `{{service}}` }}" }
+            {
+              "expr": "100 * sum(rate(gondolier_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(gondolier_http_requests_total[5m])), 1e-6)",
+              "legendFormat": "5xx %"
+            }
           ]
         },
         {
           "id": 4,
-          "type": "timeseries",
-          "title": "Doge Pipeline Executions by Status",
-          "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+          "type": "stat",
+          "title": "Doge HA Recoveries (1h)",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 1 },
+                  { "color": "red", "value": 3 }
+                ]
+              }
+            }
+          },
           "targets": [
-            { "expr": "sum by (status) (increase(gondolier_doge_executions_total[15m]))", "legendFormat": "{{ `{{status}}` }}" }
+            {
+              "expr": "sum(increase(gondolier_doge_recovered_executions_total[1h])) or vector(0)",
+              "legendFormat": "Recovered"
+            }
           ]
         },
         {
           "id": 5,
           "type": "timeseries",
-          "title": "Vedetta Canary Runs",
-          "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+          "title": "HTTP Request Rate by Service",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 0, "y": 4, "w": 8, "h": 8 },
+          "fieldConfig": { "defaults": { "unit": "reqps" } },
           "targets": [
-            { "expr": "sum by (status) (increase(gondolier_vedetta_runs_total[15m]))", "legendFormat": "{{ `{{status}}` }}" }
+            {
+              "expr": "sum by (service) (rate(gondolier_http_requests_total{service=~\"$service\"}[5m]))",
+              "legendFormat": "{{ `{{service}}` }}"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "HTTP Average Latency by Service (ms)",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 8, "y": 4, "w": 8, "h": 8 },
+          "fieldConfig": { "defaults": { "unit": "ms" } },
+          "targets": [
+            {
+              "expr": "sum by (service) (rate(gondolier_http_request_duration_ms_sum{service=~\"$service\"}[5m])) / clamp_min(sum by (service) (rate(gondolier_http_request_duration_ms_count{service=~\"$service\"}[5m])), 1e-6)",
+              "legendFormat": "{{ `{{service}}` }}"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "HTTP 5xx Error Rate by Service",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 16, "y": 4, "w": 8, "h": 8 },
+          "fieldConfig": { "defaults": { "unit": "reqps" } },
+          "targets": [
+            {
+              "expr": "sum by (service) (rate(gondolier_http_requests_total{service=~\"$service\",status=~\"5..\"}[5m]))",
+              "legendFormat": "{{ `{{service}}` }}"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "Doge Pipeline Executions by Status",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 0, "y": 12, "w": 8, "h": 8 },
+          "targets": [
+            {
+              "expr": "sum by (status) (increase(gondolier_doge_executions_total[15m]))",
+              "legendFormat": "{{ `{{status}}` }}"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Vedetta Canary Runs by Classification",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 8, "y": 12, "w": 8, "h": 8 },
+          "targets": [
+            {
+              "expr": "sum by (classification) (increase(gondolier_vedetta_runs_total[15m]))",
+              "legendFormat": "{{ `{{classification}}` }}"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "Arsenale Registry Polls & Discovered Tags",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 16, "y": 12, "w": 8, "h": 8 },
+          "targets": [
+            {
+              "expr": "sum by (registry, status) (increase(gondolier_arsenale_registry_polls_total[15m]))",
+              "legendFormat": "poll {{ `{{registry}}` }} ({{ `{{status}}` }})"
+            },
+            {
+              "expr": "sum by (registry) (increase(gondolier_arsenale_discovered_tags_total[15m]))",
+              "legendFormat": "tags {{ `{{registry}}` }}"
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "Go Runtime: Goroutines",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 0, "y": 20, "w": 12, "h": 7 },
+          "targets": [
+            {
+              "expr": "go_goroutines",
+              "legendFormat": "{{ `{{gondolier_service}}` }}"
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "Go Runtime: Heap Allocated Memory",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "gridPos": { "x": 12, "y": 20, "w": 12, "h": 7 },
+          "fieldConfig": { "defaults": { "unit": "bytes" } },
+          "targets": [
+            {
+              "expr": "go_memstats_alloc_bytes",
+              "legendFormat": "{{ `{{gondolier_service}}` }}"
+            }
           ]
         }
       ]

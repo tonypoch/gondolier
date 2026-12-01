@@ -125,21 +125,28 @@ func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execCont
 		doneCh  = make(chan string, len(exec.Stages)+1)
 	)
 
+	lastKnown := exec
 	getExec := func() model.Execution {
 		mu.Lock()
 		defer mu.Unlock()
-		e, _ := s.executions.Get(execID)
-		return e
+		if e, ok := s.executions.Get(execID); ok {
+			lastKnown = e
+		}
+		return lastKnown
 	}
 
 	updateStage := func(idx int, fn func(*model.StageExecution)) {
 		mu.Lock()
 		defer mu.Unlock()
 		e, ok := s.executions.Get(execID)
-		if !ok || idx >= len(e.Stages) {
+		if !ok {
+			e = lastKnown
+		}
+		if idx >= len(e.Stages) {
 			return
 		}
 		fn(&e.Stages[idx])
+		lastKnown = e
 		s.saveExec(e)
 	}
 
@@ -1106,8 +1113,9 @@ func (s *Server) watchAndRenewLease(ctx context.Context, execID, leaseKey string
 		case <-syncTicker.C:
 			cur, ok := s.executions.Get(execID)
 			if !ok {
-				ctrl.cancel()
-				return
+				// Ignore transient storage read failures (e.g. PostgreSQL failover/restart);
+				// explicit cancellations persist cur.Canceled = true.
+				continue
 			}
 			if cur.Canceled {
 				ctrl.cancel()

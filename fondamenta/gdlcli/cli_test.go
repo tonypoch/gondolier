@@ -111,3 +111,109 @@ func TestCLIConfigContextsAuditRolesLogsAndTableOutput(t *testing.T) {
 		t.Fatalf("unexpected stage logs:\n%s", outLogs)
 	}
 }
+
+func TestCLIInitTemplatesAndOverwriteProtection(t *testing.T) {
+	for _, tmpl := range []string{"basic", "canary", "bluegreen"} {
+		dir := filepath.Join(t.TempDir(), tmpl)
+		var buf bytes.Buffer
+		err := Run(config.Default(), []string{
+			"init",
+			"--app=checkout",
+			"--image=ghcr.io/acme/checkout:v1.2.3",
+			"--namespace=prod",
+			"--template=" + tmpl,
+			"--dir=" + dir,
+		}, Options{ProgramName: "gdl", Stdout: &buf})
+		if err != nil {
+			t.Fatalf("init %s failed: %v", tmpl, err)
+		}
+		if !strings.Contains(buf.String(), `"template": "`+tmpl+`"`) {
+			t.Fatalf("expected JSON summary for %s, got:\n%s", tmpl, buf.String())
+		}
+
+		// Verify generated pipeline.json is valid JSON referencing app and image.
+		raw, err := os.ReadFile(filepath.Join(dir, "pipeline.json"))
+		if err != nil {
+			t.Fatalf("read pipeline.json (%s): %v", tmpl, err)
+		}
+		var pipe map[string]any
+		if err := json.Unmarshal(raw, &pipe); err != nil {
+			t.Fatalf("invalid pipeline.json (%s): %v", tmpl, err)
+		}
+		if pipe["application"] != "checkout" {
+			t.Fatalf("expected application checkout, got %v", pipe["application"])
+		}
+		if !strings.Contains(string(raw), "ghcr.io/acme/checkout:v1.2.3") {
+			t.Fatalf("expected image in pipeline.json (%s)", tmpl)
+		}
+
+		// Second run without --force must fail.
+		buf.Reset()
+		if err := Run(config.Default(), []string{"init", "--dir=" + dir}, Options{ProgramName: "gdl", Stdout: &buf}); err == nil {
+			t.Fatalf("expected overwrite error without --force for %s", tmpl)
+		}
+		// With --force and -o table it must succeed.
+		buf.Reset()
+		if err := Run(config.Default(), []string{"-o", "table", "init", "--dir=" + dir, "--template=" + tmpl, "--force"}, Options{ProgramName: "gdl", Stdout: &buf}); err != nil {
+			t.Fatalf("expected --force to succeed for %s: %v", tmpl, err)
+		}
+		if !strings.Contains(buf.String(), "Next steps:") {
+			t.Fatalf("expected table next steps output, got:\n%s", buf.String())
+		}
+	}
+}
+
+func TestCLIDoctorHealthyAndDegraded(t *testing.T) {
+	cfgFile := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("GONDOLIER_CLI_CONFIG", cfgFile)
+	t.Setenv("GONDOLIER_DOGANA_URL", "")
+	t.Setenv("GONDOLIER_AUTH_TOKEN", "")
+	t.Setenv("GONDOLIER_USER", "")
+
+	degraded := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "UP"})
+		case "/system/services":
+			st := "UP"
+			if degraded {
+				st = "DOWN"
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"service": "doge", "status": st, "url": "http://doge:7102"},
+				{"service": "vaporetto", "status": "UP", "url": "http://vaporetto:7103"},
+			})
+		case "/audit/verify":
+			_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "total": 42, "lastSeq": 42})
+		case "/credentials":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "k8s-local", "type": "kubernetes"}})
+		case "/v2/canaryConfig":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "c1", "name": "http-slo"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Healthy cluster (table output).
+	var buf bytes.Buffer
+	if err := Run(config.Default(), []string{"-o", "table", "--dogana-url=" + srv.URL, "doctor"}, Options{ProgramName: "gdl", Stdout: &buf}); err != nil {
+		t.Fatalf("expected healthy doctor to succeed, got: %v\n%s", err, buf.String())
+	}
+	if !strings.Contains(buf.String(), "6 passed, 0 warnings, 0 failed") {
+		t.Fatalf("unexpected doctor table output:\n%s", buf.String())
+	}
+
+	// Degraded cluster (JSON output) must return an error.
+	degraded = true
+	buf.Reset()
+	err := Run(config.Default(), []string{"--dogana-url=" + srv.URL, "doctor"}, Options{ProgramName: "gdl", Stdout: &buf})
+	if err == nil {
+		t.Fatalf("expected doctor to return error when service is DOWN, output:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), `"ok": false`) || !strings.Contains(buf.String(), "doge=DOWN") {
+		t.Fatalf("unexpected degraded doctor JSON:\n%s", buf.String())
+	}
+}

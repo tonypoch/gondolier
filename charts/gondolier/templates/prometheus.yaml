@@ -12,6 +12,8 @@ data:
     global:
       scrape_interval: {{ .Values.prometheus.scrapeInterval | default "5s" }}
       evaluation_interval: {{ .Values.prometheus.scrapeInterval | default "5s" }}
+    rule_files:
+      - "/etc/prometheus/alerts.yml"
     scrape_configs:
       - job_name: "gondolier"
         metrics_path: /metrics
@@ -23,6 +25,45 @@ data:
               gondolier_service: {{ $svcName | quote }}
           {{- end }}
           {{- end }}
+  alerts.yml: |
+    groups:
+      - name: gondolier.core
+        rules:
+          - alert: GondolierServiceDown
+            expr: gondolier_service_up == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Gondolier service {{ `{{ $labels.service }}` }} is down"
+          - alert: GondolierHighHTTP5xxRate
+            expr: (sum by (service) (rate(gondolier_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum by (service) (rate(gondolier_http_requests_total[5m])), 1e-6)) > 0.05
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High HTTP 5xx rate on {{ `{{ $labels.service }}` }}"
+          - alert: GondolierHighHTTPLatency
+            expr: (sum by (service) (rate(gondolier_http_request_duration_ms_sum[5m])) / clamp_min(sum by (service) (rate(gondolier_http_request_duration_ms_count[5m])), 1e-6)) > 500
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High HTTP latency (>500ms) on {{ `{{ $labels.service }}` }}"
+          - alert: GondolierHighPipelineFailureRate
+            expr: sum(increase(gondolier_doge_executions_total{status="TERMINAL"}[15m])) >= 3
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Elevated Doge pipeline failures"
+          - alert: GondolierDogeRecoverySpike
+            expr: sum(increase(gondolier_doge_recovered_executions_total[15m])) >= 3
+            for: 2m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Frequent Doge HA execution recoveries"
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -19,6 +19,7 @@
   ```
 - **Standalone CLI (`gdl`) & Server Binaries:** Download prebuilt archives and SPDX SBOMs from [GitHub Releases](https://github.com/tonypoch/gondolier/releases).
 - **Kubernetes Operator:** See [tonypoch/gondolier-operator](https://github.com/tonypoch/gondolier-operator) for declarative `GondolierPlatform` CR lifecycle management.
+- **Guides & Contributing:** Start with [docs/getting-started.md](docs/getting-started.md) (`gdl doctor` + `gdl init` canary walkthrough) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 1. Description
 

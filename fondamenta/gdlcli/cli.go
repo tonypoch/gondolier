@@ -52,9 +52,12 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 		return nil
 	}
 
-	// Local config commands do not require network access.
+	// Local commands do not require network access.
 	if args[0] == "config" {
 		return runConfigCmd(args[1:], gf, opts)
+	}
+	if args[0] == "init" {
+		return runInitCmd(args[1:], gf, opts)
 	}
 
 	// Apply local context defaults (env vars and explicit flags take precedence).
@@ -98,6 +101,9 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 	defer stop()
 
 	switch args[0] {
+	case "doctor":
+		return runDoctorCmd(ctx, c, gf, opts)
+
 	case "health":
 		var out []map[string]any
 		if err := c.DoJSON(ctx, http.MethodGet, "/system/services", nil, &out); err != nil {
@@ -827,6 +833,8 @@ func printUsage(w io.Writer, prog string) {
 
 Commands:
   config <set-context|use-context|get-contexts|current-context> ...
+  init [--app=<name>] [--image=<img:tag>] [--namespace=<ns>] [--template=basic|canary|bluegreen] [--dir=<path>] [--force]
+  doctor
   health
   app <list|get|create|delete> ...
   pipeline <list|save|execute|status|logs|approve|cancel> ...
