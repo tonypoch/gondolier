@@ -34,7 +34,7 @@ Install the operator from the official OCI Helm chart:
 ```bash
 helm install gondolier-operator \
   oci://ghcr.io/tonypoch/charts/gondolier-operator \
-  --version 0.1.1 \
+  --version 0.1.2 \
   --namespace gondolier-system \
   --create-namespace
 ```
@@ -62,7 +62,7 @@ metadata:
 spec:
   image:
     repository: ghcr.io/tonypoch/gondolier
-    tag: "1.0.0"
+    tag: "1.0.1"
   replicas:
     doge: 2
   postgresql:

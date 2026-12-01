@@ -11,11 +11,11 @@
 - **Helm Chart (OCI):**
   ```bash
   helm upgrade --install gondolier oci://ghcr.io/tonypoch/charts/gondolier \
-    --version 1.0.0 -n gondolier --create-namespace
+    --version 1.0.1 -n gondolier --create-namespace
   ```
 - **Container Image (multi-arch `linux/amd64,linux/arm64`, Trivy-verified & Cosign-signed):**
   ```bash
-  docker pull ghcr.io/tonypoch/gondolier:1.0.0
+  docker pull ghcr.io/tonypoch/gondolier:1.0.1
   ```
 - **Standalone CLI (`gdl`) & Server Binaries:** Download prebuilt archives and SPDX SBOMs from [GitHub Releases](https://github.com/tonypoch/gondolier/releases).
 - **Kubernetes Operator:** See [tonypoch/gondolier-operator](https://github.com/tonypoch/gondolier-operator) for declarative `GondolierPlatform` CR lifecycle management.
