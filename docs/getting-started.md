@@ -60,9 +60,7 @@ kind: GondolierPlatform
 metadata:
   name: gondolier
 spec:
-  image:
-    repository: ghcr.io/tonypoch/gondolier
-    tag: "1.0.1"
+  image: ghcr.io/tonypoch/gondolier:1.0.1
   replicas:
     doge: 2
   postgresql:

@@ -140,8 +140,6 @@ Gondolier stores state in local JSON files by default. Set `GONDOLIER_POSTGRES_U
 
 ---
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 ## 3. Security
 
 ### 3.1 Security Architecture
