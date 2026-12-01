@@ -69,6 +69,32 @@ jobs:
           helm template gondolier ./charts/gondolier -f ./charts/gondolier/values-dev.yaml > /dev/null
           helm template gondolier ./charts/gondolier -f ./charts/gondolier/values-prod.yaml > /dev/null
 
+  container-image-scan:
+    name: Container Image Security Scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Gondolier container image
+        run: docker build -t gondolier:ci .
+
+      - name: Scan gondolier:ci with Trivy (fail on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: gondolier:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Audit bundled addon images (informational report)
+        run: |
+          for img in $(grep -E '^\s*image:\s*(prom/prometheus|postgres):' charts/gondolier/values.yaml | awk '{print $2}'); do
+            echo "=== Auditing bundled addon image: $img ==="
+            docker run --rm aquasec/trivy:latest image --severity HIGH,CRITICAL --ignore-unfixed --table-mode summary "$img" || true
+          done
+
   compose-e2e:
     name: Distributed Docker Compose E2E
     runs-on: ubuntu-latest
