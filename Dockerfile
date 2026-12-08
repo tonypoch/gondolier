@@ -6,7 +6,8 @@ RUN CGO_ENABLED=0 go build -o /out/gondolier ./cmd/gondolier \
     && CGO_ENABLED=0 go build -o /out/gdl ./cmd/gdl
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates curl jq bash helm kustomize \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates curl jq bash helm kustomize \
     && adduser -D -u 1000 gondolier \
     && mkdir -p /var/lib/gondolier \
     && chown 1000:1000 /var/lib/gondolier
