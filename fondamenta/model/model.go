@@ -330,6 +330,7 @@ type Account struct {
 	PrimaryAccount     bool              `json:"primaryAccount,omitempty"`
 	Regions            []string          `json:"regions,omitempty"`
 	Namespaces         []string          `json:"namespaces,omitempty"`
+	AllowedNamespaces  []string          `json:"allowedNamespaces,omitempty"`
 	Permissions        Permissions       `json:"permissions,omitempty"`
 	ProviderVersion    string            `json:"providerVersion,omitempty"`
 	Kubeconfig         string            `json:"kubeconfig,omitempty"`

@@ -217,3 +217,64 @@ func TestCLIDoctorHealthyAndDegraded(t *testing.T) {
 		t.Fatalf("unexpected degraded doctor JSON:\n%s", buf.String())
 	}
 }
+
+func TestCLIAccountMultiCluster(t *testing.T) {
+	kcFile := filepath.Join(t.TempDir(), "prod.kubeconfig")
+	if err := os.WriteFile(kcFile, []byte("apiVersion: v1\nkind: Config\ncurrent-context: prod\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var createdPayload map[string]any
+	var deletedName string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/credentials":
+			_ = json.NewDecoder(r.Body).Decode(&createdPayload)
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": createdPayload["name"], "type": "kubernetes"})
+		case r.Method == http.MethodGet && r.URL.Path == "/credentials":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"name": "k8s-prod", "type": "kubernetes", "environment": "prod", "context": "prod", "allowedNamespaces": []string{"prod"}},
+			})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/credentials/"):
+			deletedName = strings.TrimPrefix(r.URL.Path, "/credentials/")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	if err := Run(config.Default(), []string{
+		"--dogana-url=" + srv.URL,
+		"account", "add", "k8s-prod",
+		"--kubeconfig=" + kcFile,
+		"--kube-context=prod",
+		"--env=prod",
+		"--namespaces=prod",
+		"--read=developers,ops",
+		"--write=ops",
+	}, Options{ProgramName: "gdl", Stdout: &buf}); err != nil {
+		t.Fatalf("account add failed: %v", err)
+	}
+	if createdPayload["name"] != "k8s-prod" || createdPayload["context"] != "prod" {
+		t.Fatalf("unexpected account add payload: %+v", createdPayload)
+	}
+
+	buf.Reset()
+	if err := Run(config.Default(), []string{"-o", "table", "--dogana-url=" + srv.URL, "account", "list"}, Options{ProgramName: "gdl", Stdout: &buf}); err != nil {
+		t.Fatalf("account list failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "k8s-prod") || !strings.Contains(buf.String(), "prod") {
+		t.Fatalf("unexpected account list table:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	if err := Run(config.Default(), []string{"--dogana-url=" + srv.URL, "account", "delete", "k8s-prod"}, Options{ProgramName: "gdl", Stdout: &buf}); err != nil {
+		t.Fatalf("account delete failed: %v", err)
+	}
+	if deletedName != "k8s-prod" {
+		t.Fatalf("expected deletedName=k8s-prod, got %q", deletedName)
+	}
+}

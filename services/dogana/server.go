@@ -263,6 +263,7 @@ func (s *Server) routes() {
 	// Cloud Credentials, Infrastructure & Search (Vaporetto)
 	s.handle("GET /credentials", RoutePolicy{Kind: PolicyAuthenticated}, s.handleListCredentials)
 	s.handle("POST /credentials", RoutePolicy{Kind: PolicyAdmin}, s.handleUpsertCredential)
+	s.handle("DELETE /credentials/{account}", RoutePolicy{Kind: PolicyAdmin}, s.handleDeleteCredential)
 	s.handle("GET /serverGroups", RoutePolicy{Kind: PolicyAuthenticated}, s.handleAllServerGroups)
 	s.handle("POST /ops", RoutePolicy{Kind: PolicyAccount, Verb: model.AuthWrite, OpsAccounts: true}, s.handleDirectOps)
 	s.handle("GET /search", RoutePolicy{Kind: PolicyAuthenticated}, s.handleSearch)
@@ -709,6 +710,21 @@ func (s *Server) handleListCredentials(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpsertCredential(w http.ResponseWriter, r *http.Request) {
 	s.proxyJSON(w, r, s.vaporetto, http.MethodPost, "/credentials")
+	if s.cfg.ConsiglioEnabled && s.consiglio.BaseURL != "" {
+		_ = s.consiglio.DoJSON(r.Context(), http.MethodPost, "/sync", nil, nil)
+	}
+}
+
+func (s *Server) handleDeleteCredential(w http.ResponseWriter, r *http.Request) {
+	acc := r.PathValue("account")
+	if err := s.vaporetto.DoJSON(r.Context(), http.MethodDelete, "/credentials/"+url.PathEscape(acc), nil, nil); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if s.cfg.ConsiglioEnabled && s.consiglio.BaseURL != "" {
+		_ = s.consiglio.DoJSON(r.Context(), http.MethodPost, "/sync", nil, nil)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleAllServerGroups(w http.ResponseWriter, r *http.Request) {

@@ -42,7 +42,7 @@ func isLiveK8sAccount(acc model.Account) bool {
 	if acc.CloudProvider != "kubernetes" && acc.Type != "kubernetes" {
 		return false
 	}
-	if acc.LiveKubernetes {
+	if acc.LiveKubernetes || strings.TrimSpace(acc.Kubeconfig) != "" {
 		return true
 	}
 	if acc.LiveKubectl && (acc.APIServerURL != "" || InClusterAvailable()) {
@@ -51,11 +51,26 @@ func isLiveK8sAccount(acc model.Account) bool {
 	return false
 }
 
+func checkAccountNamespace(acc model.Account, ns string) error {
+	if len(acc.AllowedNamespaces) == 0 {
+		return nil
+	}
+	if ns == "" {
+		ns = "default"
+	}
+	if slices.Contains(acc.AllowedNamespaces, "*") || slices.Contains(acc.AllowedNamespaces, ns) {
+		return nil
+	}
+	return fmt.Errorf("namespace %q is not permitted for account %q (allowed: %s)", ns, acc.Name, strings.Join(acc.AllowedNamespaces, ", "))
+}
+
 // k8sClient talks directly to the Kubernetes API Server over HTTPS/HTTP using the Go standard library.
 type k8sClient struct {
 	baseURL    string
 	token      string
 	tokenFile  string
+	basicUser  string
+	basicPass  string
 	httpClient *http.Client
 }
 
@@ -67,6 +82,35 @@ func newK8sClient(acc model.Account) (*k8sClient, error) {
 	}
 	tokenFile := ""
 	caFile := acc.CAFile
+	basicUser := ""
+	basicPass := ""
+
+	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: acc.InsecureSkipVerify,
+	}
+
+	if strings.TrimSpace(acc.Kubeconfig) != "" {
+		rawKC, err := crypto.OpenFromEnv(acc.Kubeconfig)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt account %q kubeconfig: %w", acc.Name, err)
+		}
+		pk, err := parseKubeconfig(rawKC, acc.Context)
+		if err != nil {
+			return nil, fmt.Errorf("parse account %q kubeconfig: %w", acc.Name, err)
+		}
+		if baseURL == "" {
+			baseURL = pk.Server
+		}
+		if token == "" {
+			token = pk.Token
+		}
+		basicUser = pk.Username
+		basicPass = pk.Password
+		if err := pk.applyTLS(tlsCfg); err != nil {
+			return nil, fmt.Errorf("configure TLS for account %q: %w", acc.Name, err)
+		}
+	}
 
 	if baseURL == "" {
 		host := os.Getenv("KUBERNETES_SERVICE_HOST")
@@ -90,10 +134,6 @@ func newK8sClient(acc model.Account) (*k8sClient, error) {
 		}
 	}
 
-	tlsCfg := &tls.Config{
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: acc.InsecureSkipVerify,
-	}
 	if caFile != "" {
 		if pemBytes, err := os.ReadFile(caFile); err == nil && len(pemBytes) > 0 {
 			pool := x509.NewCertPool()
@@ -107,6 +147,8 @@ func newK8sClient(acc model.Account) (*k8sClient, error) {
 		baseURL:   baseURL,
 		token:     token,
 		tokenFile: tokenFile,
+		basicUser: basicUser,
+		basicPass: basicPass,
 		httpClient: &http.Client{
 			Timeout:   20 * time.Second,
 			Transport: &http.Transport{TLSClientConfig: tlsCfg},
@@ -141,6 +183,8 @@ func (c *k8sClient) do(ctx context.Context, method, path, contentType string, bo
 	req.Header.Set("Accept", "application/json")
 	if tok := c.bearerToken(); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
+	} else if c.basicUser != "" {
+		req.SetBasicAuth(c.basicUser, c.basicPass)
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -456,6 +500,11 @@ func (s *Server) applyLiveManifests(ctx context.Context, acc model.Account, app,
 		if ns == "" {
 			ns = defaultNS
 		}
+		if _, namespaced := pluralForKind(doc.Kind); namespaced {
+			if err := checkAccountNamespace(acc, ns); err != nil {
+				return nil, err
+			}
+		}
 		resPath, err := resolveK8sResourcePath(doc.APIVersion, doc.Kind, ns, doc.Name)
 		if err != nil {
 			return nil, err
@@ -506,6 +555,9 @@ func (s *Server) applyLiveManifests(ctx context.Context, acc model.Account, app,
 }
 
 func (s *Server) scaleLiveManifest(ctx context.Context, acc model.Account, ns, manifestName string, replicas int, task *model.VaporettoTask) error {
+	if err := checkAccountNamespace(acc, ns); err != nil {
+		return err
+	}
 	cli, err := newK8sClient(acc)
 	if err != nil {
 		return err
@@ -527,6 +579,9 @@ func (s *Server) scaleLiveManifest(ctx context.Context, acc model.Account, ns, m
 }
 
 func (s *Server) deleteLiveManifest(ctx context.Context, acc model.Account, ns, manifestName string, task *model.VaporettoTask) error {
+	if err := checkAccountNamespace(acc, ns); err != nil {
+		return err
+	}
 	cli, err := newK8sClient(acc)
 	if err != nil {
 		return err

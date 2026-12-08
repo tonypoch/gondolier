@@ -104,6 +104,9 @@ func Run(cfg config.Config, rawArgs []string, opts Options) error {
 	case "doctor":
 		return runDoctorCmd(ctx, c, gf, opts)
 
+	case "account":
+		return runAccountCmd(ctx, c, args[1:], gf, opts)
+
 	case "health":
 		var out []map[string]any
 		if err := c.DoJSON(ctx, http.MethodGet, "/system/services", nil, &out); err != nil {
@@ -843,6 +846,7 @@ Commands:
   audit [list|verify] [--app=...] [--user=...] [--limit=...]
   roles <list|set|sync> ...
   backup <export|restore|pg-export|pg-restore> ...
+  account <list|add|delete> ...
   cluster list [app]
   canary
   delivery [reconcile]

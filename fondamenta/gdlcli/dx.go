@@ -513,3 +513,124 @@ func runDoctorCmd(ctx context.Context, c *client.Client, gf globalFlags, opts Op
 	}
 	return nil
 }
+
+// runAccountCmd manages multi-cluster Kubernetes & cloud accounts via Dogana /credentials.
+func runAccountCmd(ctx context.Context, c *client.Client, args []string, gf globalFlags, opts Options) error {
+	if len(args) == 0 || args[0] == "list" {
+		var out []map[string]any
+		if err := c.DoJSON(ctx, http.MethodGet, "/credentials", nil, &out); err != nil {
+			return err
+		}
+		if gf.output == "table" {
+			return printTable(opts.Stdout, []string{"ACCOUNT", "TYPE", "ENV", "CONTEXT", "NAMESPACES"}, out, func(m map[string]any) []string {
+				ns := "-"
+				if raw, ok := m["allowedNamespaces"].([]any); ok && len(raw) > 0 {
+					parts := make([]string, 0, len(raw))
+					for _, x := range raw {
+						parts = append(parts, str(x))
+					}
+					ns = strings.Join(parts, ",")
+				} else if raw, ok := m["namespaces"].([]any); ok && len(raw) > 0 {
+					parts := make([]string, 0, len(raw))
+					for _, x := range raw {
+						parts = append(parts, str(x))
+					}
+					ns = strings.Join(parts, ",")
+				}
+				return []string{str(m["name"]), str(m["type"]), str(m["environment"]), str(m["context"]), ns}
+			})
+		}
+		return printJSON(opts.Stdout, out)
+	}
+
+	switch args[0] {
+	case "add":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: %s account add <name> --kubeconfig=<file> [--kube-context=<ctx>] [--namespaces=ns1,ns2] [--env=dev|stage|prod] [--read=r1,r2] [--write=r1,r2]", opts.ProgramName)
+		}
+		name := strings.TrimSpace(args[1])
+		var kcFile, ctxName, envName string
+		var namespaces, readRoles, writeRoles []string
+		for _, a := range args[2:] {
+			switch {
+			case strings.HasPrefix(a, "--kubeconfig="):
+				kcFile = strings.TrimSpace(strings.TrimPrefix(a, "--kubeconfig="))
+			case strings.HasPrefix(a, "--kube-context="):
+				ctxName = strings.TrimSpace(strings.TrimPrefix(a, "--kube-context="))
+			case strings.HasPrefix(a, "--env="):
+				envName = strings.TrimSpace(strings.TrimPrefix(a, "--env="))
+			case strings.HasPrefix(a, "--namespaces="):
+				namespaces = splitCSV(strings.TrimPrefix(a, "--namespaces="))
+			case strings.HasPrefix(a, "--read="):
+				readRoles = splitCSV(strings.TrimPrefix(a, "--read="))
+			case strings.HasPrefix(a, "--write="):
+				writeRoles = splitCSV(strings.TrimPrefix(a, "--write="))
+			default:
+				return fmt.Errorf("unknown account add flag: %s", a)
+			}
+		}
+		if kcFile == "" {
+			return fmt.Errorf("--kubeconfig=<file> is required")
+		}
+		rawKC, err := os.ReadFile(kcFile)
+		if err != nil {
+			return fmt.Errorf("read kubeconfig %s: %w", kcFile, err)
+		}
+		if envName == "" {
+			envName = "dev"
+		}
+		payload := map[string]any{
+			"name":           name,
+			"type":           "kubernetes",
+			"cloudProvider":  "kubernetes",
+			"environment":    envName,
+			"liveKubernetes": true,
+			"kubeconfig":     string(rawKC),
+		}
+		if ctxName != "" {
+			payload["context"] = ctxName
+		}
+		if len(namespaces) > 0 {
+			payload["namespaces"] = namespaces
+			payload["allowedNamespaces"] = namespaces
+		}
+		perms := map[string][]string{}
+		if len(readRoles) > 0 {
+			perms["READ"] = readRoles
+		}
+		if len(writeRoles) > 0 {
+			perms["WRITE"] = writeRoles
+			perms["EXECUTE"] = writeRoles
+		}
+		if len(perms) > 0 {
+			payload["permissions"] = perms
+		}
+		var out map[string]any
+		if err := c.DoJSON(ctx, http.MethodPost, "/credentials", payload, &out); err != nil {
+			return err
+		}
+		return printJSON(opts.Stdout, out)
+
+	case "delete":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: %s account delete <name>", opts.ProgramName)
+		}
+		if err := c.DoJSON(ctx, http.MethodDelete, "/credentials/"+args[1], nil, nil); err != nil {
+			return err
+		}
+		return printJSON(opts.Stdout, map[string]any{"deleted": args[1]})
+
+	default:
+		return fmt.Errorf("unknown account subcommand: %s (expected: list, add, delete)", args[0])
+	}
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
