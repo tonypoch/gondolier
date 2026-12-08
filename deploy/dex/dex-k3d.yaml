@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex-config
+  namespace: gondolier
+data:
+  config.yaml: |
+    issuer: http://dex.gondolier.svc.cluster.local:5556/dex
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    oauth2:
+      skipApprovalScreen: true
+    enablePasswordDB: true
+    staticClients:
+      - id: gondolier-client
+        secret: gondolier-dex-secret
+        name: "Gondolier CD"
+        redirectURIs:
+          - http://gondolier-dogana:7101/auth/oidc/callback
+          - http://api.gondolier.127.0.0.1.sslip.io:8085/auth/oidc/callback
+          - http://api.gondolier.127.0.0.1.sslip.io/auth/oidc/callback
+    staticPasswords:
+      - email: "admin@gondolier.local"
+        # bcrypt hash of "password"
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        username: "admin"
+        userID: "08a8684b-db88-4b73-90a9-3cd1661f5466"
+        groups:
+          - "admin"
+          - "developers"
+      - email: "dev@gondolier.local"
+        # bcrypt hash of "password"
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        username: "dev"
+        userID: "2f45d63a-7f7a-4b4e-9d6a-9876543210ab"
+        groups:
+          - "developers"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: gondolier
+  labels:
+    app: dex
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dex
+  template:
+    metadata:
+      labels:
+        app: dex
+    spec:
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.45.0
+          command: ["/usr/local/bin/dex", "serve", "/etc/dex/cfg/config.yaml"]
+          ports:
+            - name: http
+              containerPort: 5556
+          readinessProbe:
+            httpGet:
+              path: /dex/.well-known/openid-configuration
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex/cfg
+      volumes:
+        - name: config
+          configMap:
+            name: dex-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: gondolier
+spec:
+  selector:
+    app: dex
+  ports:
+    - name: http
+      port: 5556
+      targetPort: http

@@ -66,11 +66,12 @@ type oidcProvider struct {
 	cfg        config.Config
 	httpClient *http.Client
 
-	mu        sync.RWMutex
-	discovery *oidcDiscovery
-	jwks      *jwksDoc
-	jwksExp   time.Time
-	revoked   map[string]int64
+	mu            sync.RWMutex
+	discovery     *oidcDiscovery
+	jwks          *jwksDoc
+	jwksExp       time.Time
+	jwksLastFetch time.Time
+	revoked       map[string]int64
 }
 
 func newOIDCProvider(cfg config.Config) *oidcProvider {
@@ -149,9 +150,10 @@ func (p *oidcProvider) getDiscovery(ctx context.Context) (*oidcDiscovery, error)
 	return &doc, nil
 }
 
-func (p *oidcProvider) getJWKS(ctx context.Context, jwksURI string) (*jwksDoc, error) {
+func (p *oidcProvider) getJWKS(ctx context.Context, jwksURI string, forceRefresh bool) (*jwksDoc, error) {
+	now := time.Now()
 	p.mu.RLock()
-	if p.jwks != nil && time.Now().Before(p.jwksExp) {
+	if p.jwks != nil && now.Before(p.jwksExp) && (!forceRefresh || now.Sub(p.jwksLastFetch) < 5*time.Second) {
 		j := p.jwks
 		p.mu.RUnlock()
 		return j, nil
@@ -176,7 +178,8 @@ func (p *oidcProvider) getJWKS(ctx context.Context, jwksURI string) (*jwksDoc, e
 	}
 	p.mu.Lock()
 	p.jwks = &doc
-	p.jwksExp = time.Now().Add(5 * time.Minute)
+	p.jwksLastFetch = time.Now()
+	p.jwksExp = p.jwksLastFetch.Add(5 * time.Minute)
 	p.mu.Unlock()
 	return &doc, nil
 }
@@ -226,11 +229,17 @@ func (p *oidcProvider) verifyIDToken(ctx context.Context, rawJWT string) (map[st
 		if err != nil || disc.JWKSURI == "" {
 			return nil, fmt.Errorf("JWKS URI unavailable for %s verification", hdr.Alg)
 		}
-		jwks, err := p.getJWKS(ctx, disc.JWKSURI)
+		jwks, err := p.getJWKS(ctx, disc.JWKSURI, false)
 		if err != nil {
 			return nil, err
 		}
 		key, ok := selectJWK(jwks.Keys, hdr.Kid, hdr.Alg)
+		if !ok {
+			// Handle IdP signing key rotation by forcing a rate-limited JWKS refresh once.
+			if refreshed, rerr := p.getJWKS(ctx, disc.JWKSURI, true); rerr == nil {
+				key, ok = selectJWK(refreshed.Keys, hdr.Kid, hdr.Alg)
+			}
+		}
 		if !ok {
 			return nil, fmt.Errorf("matching JWK kid=%q not found", hdr.Kid)
 		}
