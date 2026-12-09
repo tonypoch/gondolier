@@ -19,10 +19,10 @@ const (
 )
 
 // PiazzaCSP is the strict Content-Security-Policy for Piazza's Web UI (no inline scripts or eval).
-const PiazzaCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+const PiazzaCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 // APICSP is the strict Content-Security-Policy applied to JSON API microservices.
-const APICSP = "default-src 'none'; frame-ancestors 'none'"
+const APICSP = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // IsHTTPS reports whether the request arrived over TLS or via an HTTPS reverse proxy.
 func IsHTTPS(r *http.Request) bool {
@@ -60,6 +60,9 @@ func applySecurityHeaders(w http.ResponseWriter, r *http.Request, serviceName st
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if serviceName == "piazza" {
 		h.Set("Content-Security-Policy", PiazzaCSP)
 	} else {

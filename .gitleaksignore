@@ -1,0 +1,3 @@
+# Verified non-secret documentation & unit-test fixtures
+fecc3282df35780e9cc26da88a0cf0a3c8b1854b:docs/getting-started.md:generic-api-key:82
+3ede6d1b6ac68dc99ce7f22e0e89ebd30d8d6bf2:fondamenta/secretscrub/scrub_test.go:generic-api-key:11
