@@ -1,126 +1,96 @@
-# Gondolier Helm Chart default values
-
-# Deployment architecture:
-#   "distributed" -> deploys each of the 11 microservices as an independent Deployment + Service
-#   "monolith"    -> deploys a single all-in-one Deployment exposing all service ports
 mode: distributed
-
 image:
   repository: gondolier
-  tag: "1.0.1"
+  tag: 1.1.0
   pullPolicy: IfNotPresent
-
 imagePullSecrets: []
-nameOverride: ""
-fullnameOverride: ""
-
+nameOverride: ''
+fullnameOverride: ''
 serviceAccount:
   create: true
-  name: ""
+  name: ''
   annotations: {}
-
-# Optional ClusterRole allowing Vaporetto's live kubectl/Kubernetes provider to manage workloads
 rbac:
   create: true
   clusterWide: false
-
-# Shared Gondolier platform settings injected via ConfigMap / Secret
 globalConfig:
-  logFormat: "json"
-  logLevel: "info"
+  logFormat: json
+  logLevel: info
   consiglioEnabled: true
   authEnabled: false
-  authToken: ""
-  sessionSecret: ""
+  authToken: ''
+  sessionSecret: ''
   trustUserHeader: false
-  anonymousRole: ""
+  anonymousRole: ''
   auditRetentionDays: 30
-  corsAllowedOrigins: ""
-  egressAllowCidrs: ""
-  egressAllowHosts: ""
+  corsAllowedOrigins: ''
+  egressAllowCidrs: ''
+  egressAllowHosts: ''
   ancoraIntervalMs: 5000
   shutdownTimeoutSec: 5
-
-# Secrets management (all sensitive values live in Kubernetes Secrets, never ConfigMaps)
 secrets:
-  existingSecret: ""
-  gitWebhookSecret: ""
-  smtpPassword: ""
-  telegramBotToken: ""
-  encryptionKey: ""
-  internalAuthSecret: ""
-
-# Optional ExternalSecret (external-secrets.io/v1beta1)
+  existingSecret: ''
+  gitWebhookSecret: ''
+  smtpPassword: ''
+  telegramBotToken: ''
+  encryptionKey: ''
+  internalAuthSecret: ''
 externalSecrets:
   enabled: false
-  refreshInterval: "1h"
+  refreshInterval: 1h
   secretStoreRef:
-    name: ""
+    name: ''
     kind: ClusterSecretStore
   data: []
-
-# Optional TLS / mTLS for service-to-service traffic
 tls:
   enabled: false
   clientAuth: require
-  existingSecret: ""
+  existingSecret: ''
   certManager:
     enabled: false
-    issuerName: ""
+    issuerName: ''
     issuerKind: Issuer
-
-# Optional OIDC / OAuth2 Single Sign-On settings for Dogana (Keycloak, Dex, Okta, GitHub)
 oidc:
   enabled: false
   providerType: oidc
-  issuerUrl: ""
-  clientId: ""
-  clientSecret: ""
-  redirectUrl: ""
-  scopes: "openid profile email groups"
-  groupsClaim: "groups"
-  adminGroup: "admin"
-
-# Optional Docker Registry v2 polled by Arsenale for automatic pipeline triggers
+  issuerUrl: ''
+  clientId: ''
+  clientSecret: ''
+  redirectUrl: ''
+  scopes: openid profile email groups
+  groupsClaim: groups
+  adminGroup: admin
 dockerRegistry:
-  url: ""
-  pullHost: ""
+  url: ''
+  pullHost: ''
   pollIntervalSec: 5
-
-# Optional Git webhook secrets and repository API tokens (stored in a Kubernetes Secret)
 gitWebhooks:
   enabled: false
-  githubSecret: ""
-  gitlabSecret: ""
-  bitbucketSecret: ""
-  webhookSecret: ""
-  githubToken: ""
-  gitlabToken: ""
-  bitbucketToken: ""
-
-# Optional Campanile notification channels (SMTP email and Telegram Bot)
+  githubSecret: ''
+  gitlabSecret: ''
+  bitbucketSecret: ''
+  webhookSecret: ''
+  githubToken: ''
+  gitlabToken: ''
+  bitbucketToken: ''
 notifications:
-  publicUrl: ""
+  publicUrl: ''
   smtp:
-    host: ""
+    host: ''
     port: 587
-    username: ""
-    password: ""
-    from: "gondolier@localhost"
-    tlsMode: "starttls"
+    username: ''
+    password: ''
+    from: gondolier@localhost
+    tlsMode: starttls
   telegram:
-    botToken: ""
-    baseUrl: "https://api.telegram.org"
-
-# Optional in-cluster Prometheus server scraping /metrics from all Gondolier services for Vedetta
+    botToken: ''
+    baseUrl: https://api.telegram.org
 prometheus:
   enabled: false
   image: prom/prometheus:v3.16.0
   port: 9090
   scrapeInterval: 3s
-  externalUrl: ""
-
-# Optional shared PostgreSQL database for stateful services and multi-replica Doge crash recovery
+  externalUrl: ''
 postgresql:
   enabled: false
   image: postgres:16-alpine
@@ -128,23 +98,18 @@ postgresql:
   database: gondolier
   username: gondolier
   password: gondolier
-  externalUrl: ""
+  externalUrl: ''
   persistence:
     enabled: false
-    storageClass: ""
+    storageClass: ''
     size: 5Gi
-
 persistence:
   enabled: true
-  storageClass: ""
+  storageClass: ''
   accessMode: ReadWriteOnce
   size: 5Gi
-
-# Post-install/upgrade Job to seed sample application, pipelines, canary & delivery config
 seedDemo:
   enabled: false
-
-# Per-microservice configuration
 services:
   archivio:
     enabled: true
@@ -152,72 +117,108 @@ services:
     replicas: 1
     stateful: true
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 500m, memory: 256Mi }
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   vaporetto:
     enabled: true
     port: 7103
     replicas: 1
     stateful: true
     resources:
-      requests: { cpu: 100m, memory: 128Mi }
-      limits: { cpu: 1000m, memory: 512Mi }
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
   consiglio:
     enabled: true
     port: 7108
     replicas: 1
     stateful: false
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 300m, memory: 256Mi }
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
   murano:
     enabled: true
     port: 7107
     replicas: 1
     stateful: false
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 500m, memory: 256Mi }
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   arsenale:
     enabled: true
     port: 7106
     replicas: 1
     stateful: false
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 300m, memory: 256Mi }
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
   campanile:
     enabled: true
     port: 7105
     replicas: 1
     stateful: false
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 500m, memory: 256Mi }
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   vedetta:
     enabled: true
     port: 7109
     replicas: 1
     stateful: false
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 500m, memory: 256Mi }
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   doge:
     enabled: true
     port: 7102
     replicas: 1
     stateful: true
     resources:
-      requests: { cpu: 100m, memory: 128Mi }
-      limits: { cpu: 1000m, memory: 512Mi }
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
   ancora:
     enabled: true
     port: 7110
     replicas: 1
     stateful: false
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 500m, memory: 256Mi }
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   dogana:
     enabled: true
     port: 7101
@@ -225,8 +226,12 @@ services:
     stateful: false
     serviceType: ClusterIP
     resources:
-      requests: { cpu: 100m, memory: 128Mi }
-      limits: { cpu: 1000m, memory: 512Mi }
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
   piazza:
     enabled: true
     port: 7100
@@ -234,10 +239,12 @@ services:
     stateful: false
     serviceType: ClusterIP
     resources:
-      requests: { cpu: 50m, memory: 64Mi }
-      limits: { cpu: 300m, memory: 128Mi }
-
-# Ingress
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 300m
+        memory: 128Mi
 ingress:
   enabled: false
   className: nginx
@@ -245,21 +252,16 @@ ingress:
   uiHost: gondolier.local
   apiHost: api.gondolier.local
   tls: []
-
 autoscaling:
   enabled: false
   minReplicas: 2
   maxReplicas: 6
   targetCPUUtilizationPercentage: 75
-
 podDisruptionBudget:
   enabled: false
   minAvailable: 1
-
 networkPolicy:
   enabled: false
-
-# Observability: Prometheus Operator ServiceMonitor, alerting rules, and Grafana dashboard
 monitoring:
   serviceMonitor:
     enabled: false
@@ -273,17 +275,14 @@ monitoring:
   grafanaDashboard:
     enabled: false
     labels: {}
-
-# Scheduled Archivio & PostgreSQL JSON backup CronJob
 backup:
   enabled: false
-  schedule: "0 2 * * *"
+  schedule: 0 2 * * *
   retentionDays: 14
   persistence:
     enabled: true
-    storageClass: ""
+    storageClass: ''
     size: 5Gi
-
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 1000
@@ -291,14 +290,12 @@ podSecurityContext:
   fsGroup: 1000
   seccompProfile:
     type: RuntimeDefault
-
 containerSecurityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities:
     drop:
       - ALL
-
 nodeSelector: {}
 tolerations: []
 affinity: {}
