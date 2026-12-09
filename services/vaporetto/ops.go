@@ -42,6 +42,8 @@ func (s *Server) executeOperation(ctx context.Context, cloudProvider, opType str
 		return s.opScaleManifest(ctx, payload, task)
 	case "deleteManifest":
 		return s.opDeleteManifest(ctx, payload, task)
+	case "trafficSplit", "setTrafficSplit":
+		return s.opTrafficSplit(ctx, payload, task)
 	case "upsertLoadBalancer":
 		return s.opUpsertLoadBalancer(cloudProvider, payload, task)
 	case "upsertSecurityGroup":

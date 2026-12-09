@@ -262,6 +262,8 @@ func defaultAPIVersionForKind(kind string) string {
 		return "policy/v1"
 	case "role", "rolebinding", "clusterrole", "clusterrolebinding":
 		return "rbac.authorization.k8s.io/v1"
+	case "httproute", "gateway":
+		return "gateway.networking.k8s.io/v1"
 	default:
 		return "v1"
 	}
@@ -297,6 +299,10 @@ func pluralForKind(kind string) (plural string, namespaced bool) {
 		return "cronjobs", true
 	case "ingress", "ingresses", "ing":
 		return "ingresses", true
+	case "httproute", "httproutes":
+		return "httproutes", true
+	case "gateway", "gateways", "gtw":
+		return "gateways", true
 	case "networkpolicy", "networkpolicies":
 		return "networkpolicies", true
 	case "horizontalpodautoscaler", "horizontalpodautoscalers", "hpa":

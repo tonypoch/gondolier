@@ -600,6 +600,9 @@ func (s *Server) runStageLogic(
 	case "deleteManifest":
 		return s.runVaporettoOpWithStage(ctx, exec, stageID, "deleteManifest", cfg)
 
+	case "trafficSplit", "setTrafficSplit":
+		return s.runVaporettoOpWithStage(ctx, exec, stageID, "trafficSplit", cfg)
+
 	case "resizeServerGroup", "disableServerGroup", "enableServerGroup", "destroyServerGroup", "rollbackCluster":
 		return s.runVaporettoOpWithStage(ctx, exec, stageID, stageType, cfg)
 
