@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.0](https://github.com/tonypoch/gondolier/compare/v1.1.1...v1.2.0) (2026-12-10)
+
+
+### Features
+
+* **ha:** atomic multi-replica audit hash chain and SQL-native data retention pruning ([#11](https://github.com/tonypoch/gondolier/issues/11)) ([305043c](https://github.com/tonypoch/gondolier/commit/305043ce93f81e0594b44b13c8630dee32ffce95))
+* **observability,ui:** add pure-Go OTLP/HTTP distributed tracing and upgrade Piazza UI for multi-cluster, Gateway API & Audit Chain ([#13](https://github.com/tonypoch/gondolier/issues/13)) ([17ee9b6](https://github.com/tonypoch/gondolier/commit/17ee9b6bd1322966098e9cfa64d88ea7afbc6256))
+
+
+### Documentation
+
+* **security:** add SECURITY.md, OpenSSF Scorecard workflow, README badges, and k3d quickstart ([#14](https://github.com/tonypoch/gondolier/issues/14)) ([6e06fca](https://github.com/tonypoch/gondolier/commit/6e06fca9d841a8d36a84c19e707a97f66e1072f6))
+
 ## [1.1.1](https://github.com/tonypoch/gondolier/compare/v1.1.0...v1.1.1) (2026-12-10)
 
 
