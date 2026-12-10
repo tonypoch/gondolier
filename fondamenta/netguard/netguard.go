@@ -197,6 +197,16 @@ func (g *guardedRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	return resp, nil
 }
 
+// CloseIdleConnections forwards idle connection cleanup to the underlying transport.
+func (g *guardedRoundTripper) CloseIdleConnections() {
+	if g == nil || g.base == nil {
+		return
+	}
+	if ci, ok := g.base.(interface{ CloseIdleConnections() }); ok {
+		ci.CloseIdleConnections()
+	}
+}
+
 type limitedReadCloser struct {
 	rc    io.ReadCloser
 	read  int64

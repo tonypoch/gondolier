@@ -3,8 +3,10 @@ package vaporetto
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -71,7 +73,80 @@ type k8sClient struct {
 	tokenFile  string
 	basicUser  string
 	basicPass  string
+	transport  *http.Transport
 	httpClient *http.Client
+}
+
+type cachedK8sClient struct {
+	fingerprint string
+	client      *k8sClient
+}
+
+func (c *k8sClient) close() {
+	if c != nil && c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+}
+
+func k8sClientFingerprint(acc model.Account) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s|%s|%s|%s|%s|%t",
+		acc.APIServerURL, acc.BearerToken, acc.Kubeconfig, acc.Context, acc.CAFile, acc.InsecureSkipVerify)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// getK8sClient returns a cached, connection-pooled Kubernetes API client for the given account.
+// If the account's connection or credential configuration changes, the old transport's idle
+// connections are closed before creating a replacement client.
+func (s *Server) getK8sClient(acc model.Account) (*k8sClient, error) {
+	fp := k8sClientFingerprint(acc)
+	s.k8sClientsMu.Lock()
+	if s.k8sClients != nil {
+		if entry, ok := s.k8sClients[acc.Name]; ok && entry.fingerprint == fp {
+			cli := entry.client
+			s.k8sClientsMu.Unlock()
+			return cli, nil
+		}
+	}
+	s.k8sClientsMu.Unlock()
+
+	cli, err := newK8sClient(acc)
+	if err != nil {
+		return nil, err
+	}
+
+	s.k8sClientsMu.Lock()
+	if s.k8sClients == nil {
+		s.k8sClients = make(map[string]*cachedK8sClient)
+	}
+	if prev, ok := s.k8sClients[acc.Name]; ok {
+		if prev.fingerprint == fp {
+			// Another goroutine raced and cached an identical client; close our duplicate.
+			existing := prev.client
+			s.k8sClientsMu.Unlock()
+			cli.close()
+			return existing, nil
+		}
+		prev.client.close()
+	}
+	s.k8sClients[acc.Name] = &cachedK8sClient{
+		fingerprint: fp,
+		client:      cli,
+	}
+	s.k8sClientsMu.Unlock()
+	return cli, nil
+}
+
+func (s *Server) invalidateK8sClient(accountName string) {
+	if accountName == "" {
+		return
+	}
+	s.k8sClientsMu.Lock()
+	if prev, ok := s.k8sClients[accountName]; ok {
+		prev.client.close()
+		delete(s.k8sClients, accountName)
+	}
+	s.k8sClientsMu.Unlock()
 }
 
 func newK8sClient(acc model.Account) (*k8sClient, error) {
@@ -143,15 +218,26 @@ func newK8sClient(acc model.Account) (*k8sClient, error) {
 		}
 	}
 
+	tr := &http.Transport{
+		TLSClientConfig:       tlsCfg,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   10,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+
 	return &k8sClient{
 		baseURL:   baseURL,
 		token:     token,
 		tokenFile: tokenFile,
 		basicUser: basicUser,
 		basicPass: basicPass,
+		transport: tr,
 		httpClient: &http.Client{
 			Timeout:   20 * time.Second,
-			Transport: &http.Transport{TLSClientConfig: tlsCfg},
+			Transport: tr,
 		},
 	}, nil
 }
@@ -430,7 +516,7 @@ func buildSynthesizedDeployment(app, name, namespace, image string, replicas int
 
 // applyLiveManifests applies YAML or JSON manifests to the Kubernetes API via Server-Side Apply.
 func (s *Server) applyLiveManifests(ctx context.Context, acc model.Account, app, defaultNS string, p map[string]any, task *model.VaporettoTask) ([]string, error) {
-	cli, err := newK8sClient(acc)
+	cli, err := s.getK8sClient(acc)
 	if err != nil {
 		return nil, err
 	}
@@ -564,7 +650,7 @@ func (s *Server) scaleLiveManifest(ctx context.Context, acc model.Account, ns, m
 	if err := checkAccountNamespace(acc, ns); err != nil {
 		return err
 	}
-	cli, err := newK8sClient(acc)
+	cli, err := s.getK8sClient(acc)
 	if err != nil {
 		return err
 	}
@@ -588,7 +674,7 @@ func (s *Server) deleteLiveManifest(ctx context.Context, acc model.Account, ns, 
 	if err := checkAccountNamespace(acc, ns); err != nil {
 		return err
 	}
-	cli, err := newK8sClient(acc)
+	cli, err := s.getK8sClient(acc)
 	if err != nil {
 		return err
 	}
@@ -738,13 +824,34 @@ type k8sServiceList struct {
 
 // SyncKubernetesAccount queries Deployments, Pods, and Services in acc.Namespaces and reconciles Vaporetto's cache.
 func (s *Server) SyncKubernetesAccount(ctx context.Context, acc model.Account) error {
-	cli, err := newK8sClient(acc)
+	cli, err := s.getK8sClient(acc)
 	if err != nil {
 		return err
 	}
 	namespaces := acc.Namespaces
 	if len(namespaces) == 0 {
 		namespaces = []string{"default"}
+	}
+
+	type existingEntry struct {
+		region string
+		raw    []byte
+	}
+	existingSG := make(map[string]existingEntry)
+	for _, sg := range s.serverGroups.List() {
+		if sg.Account == acc.Name {
+			if raw, err := json.Marshal(sg); err == nil {
+				existingSG[sgKey(sg.Account, sg.Region, sg.Name)] = existingEntry{region: sg.Region, raw: raw}
+			}
+		}
+	}
+	existingLB := make(map[string]existingEntry)
+	for _, lb := range s.loadBalancers.List() {
+		if lb.Account == acc.Name {
+			if raw, err := json.Marshal(lb); err == nil {
+				existingLB[sgKey(lb.Account, lb.Region, lb.Name)] = existingEntry{region: lb.Region, raw: raw}
+			}
+		}
 	}
 
 	seenSGKeys := make(map[string]bool)
@@ -847,7 +954,9 @@ func (s *Server) SyncKubernetesAccount(ctx context.Context, acc model.Account) e
 				Instances:      instances,
 				Labels:         labels,
 			}
-			_ = s.serverGroups.PutNoHistory(key, sg)
+			if raw, err := json.Marshal(sg); err != nil || !bytes.Equal(existingSG[key].raw, raw) {
+				_ = s.serverGroups.PutNoHistory(key, sg)
+			}
 		}
 
 		for _, svc := range svcList.Items {
@@ -870,7 +979,7 @@ func (s *Server) SyncKubernetesAccount(ctx context.Context, acc model.Account) e
 			lbName := "service " + svc.Metadata.Name
 			lKey := sgKey(acc.Name, ns, lbName)
 			seenLBKeys[lKey] = true
-			_ = s.loadBalancers.PutNoHistory(lKey, model.LoadBalancer{
+			lb := model.LoadBalancer{
 				Name:          lbName,
 				Account:       acc.Name,
 				Region:        ns,
@@ -879,27 +988,24 @@ func (s *Server) SyncKubernetesAccount(ctx context.Context, acc model.Account) e
 				DNSName:       dns,
 				Ports:         ports,
 				Metadata:      svc.Metadata.Labels,
-			})
+			}
+			if raw, err := json.Marshal(lb); err != nil || !bytes.Equal(existingLB[lKey].raw, raw) {
+				_ = s.loadBalancers.PutNoHistory(lKey, lb)
+			}
 		}
 		s.mu.Unlock()
 	}
 
 	// Prune server groups & load balancers deleted directly in Kubernetes for synced namespaces.
 	s.mu.Lock()
-	for _, sg := range s.serverGroups.List() {
-		if sg.Account == acc.Name && syncedNS[sg.Region] {
-			key := sgKey(sg.Account, sg.Region, sg.Name)
-			if !seenSGKeys[key] {
-				_ = s.serverGroups.Delete(key)
-			}
+	for key, entry := range existingSG {
+		if syncedNS[entry.region] && !seenSGKeys[key] {
+			_ = s.serverGroups.Delete(key)
 		}
 	}
-	for _, lb := range s.loadBalancers.List() {
-		if lb.Account == acc.Name && syncedNS[lb.Region] {
-			key := sgKey(lb.Account, lb.Region, lb.Name)
-			if !seenLBKeys[key] {
-				_ = s.loadBalancers.Delete(key)
-			}
+	for key, entry := range existingLB {
+		if syncedNS[entry.region] && !seenLBKeys[key] {
+			_ = s.loadBalancers.Delete(key)
 		}
 	}
 	s.mu.Unlock()

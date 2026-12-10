@@ -203,3 +203,53 @@ spec:
 		t.Fatalf("expected deleted Kubernetes deployment to be pruned from Vaporetto cache")
 	}
 }
+
+func TestK8sClientCacheReusesTransportAndInvalidatesOnChange(t *testing.T) {
+	srv, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	acc := model.Account{
+		Name:           "k8s-cache-test",
+		Type:           "kubernetes",
+		CloudProvider:  "kubernetes",
+		APIServerURL:   "https://127.0.0.1:6443",
+		BearerToken:    "token-v1",
+		LiveKubernetes: true,
+	}
+
+	c1, err := srv.getK8sClient(acc)
+	if err != nil {
+		t.Fatalf("getK8sClient #1 failed: %v", err)
+	}
+	if c1.transport == nil || c1.transport.IdleConnTimeout <= 0 {
+		t.Fatalf("expected transport with positive IdleConnTimeout, got %+v", c1.transport)
+	}
+
+	c2, err := srv.getK8sClient(acc)
+	if err != nil {
+		t.Fatalf("getK8sClient #2 failed: %v", err)
+	}
+	if c1 != c2 || c1.transport != c2.transport {
+		t.Fatalf("expected identical cached k8sClient and transport across calls")
+	}
+
+	// Rotating token must replace cached client cleanly.
+	acc.BearerToken = "token-v2"
+	c3, err := srv.getK8sClient(acc)
+	if err != nil {
+		t.Fatalf("getK8sClient #3 failed: %v", err)
+	}
+	if c3 == c1 || c3.transport == c1.transport {
+		t.Fatalf("expected new k8sClient when account credentials changed")
+	}
+
+	srv.invalidateK8sClient(acc.Name)
+	c4, err := srv.getK8sClient(acc)
+	if err != nil {
+		t.Fatalf("getK8sClient #4 failed: %v", err)
+	}
+	if c4 == c3 {
+		t.Fatalf("expected new k8sClient after explicit invalidation")
+	}
+}

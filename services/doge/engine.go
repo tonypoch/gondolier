@@ -642,7 +642,9 @@ func (s *Server) runWebhookStage(ctx context.Context, cfg map[string]any) (map[s
 			req.Header.Set(k, fmt.Sprintf("%v", v))
 		}
 	}
-	resp, err := netguard.NewClientFromEnv().Do(req)
+	webhookCli := netguard.NewClientFromEnv()
+	defer webhookCli.CloseIdleConnections()
+	resp, err := webhookCli.Do(req)
 	if err != nil {
 		return nil, model.StatusTerminal, fmt.Errorf("webhook call failed: %w", err)
 	}

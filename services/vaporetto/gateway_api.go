@@ -108,7 +108,7 @@ func (s *Server) setLiveHTTPRouteWeights(
 	if err := checkAccountNamespace(acc, ns); err != nil {
 		return err
 	}
-	cli, err := newK8sClient(acc)
+	cli, err := s.getK8sClient(acc)
 	if err != nil {
 		return err
 	}

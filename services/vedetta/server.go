@@ -389,6 +389,7 @@ func (s *Server) queryPromSeries(ctx context.Context, promURL, query string, sta
 	ngCfg := netguard.ConfigFromEnv(extraAllowed...)
 	ngCfg.Timeout = 8 * time.Second
 	c := netguard.NewClient(ngCfg)
+	defer c.CloseIdleConnections()
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err
