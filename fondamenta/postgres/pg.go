@@ -190,6 +190,7 @@ func (p *Pool) WithTx(ctx context.Context, fn func(tx *Tx) error) (err error) {
 			if !isReused {
 				return bErr
 			}
+			p.drainIdle()
 			continue
 		}
 		break
@@ -294,12 +295,13 @@ func (p *Pool) doQuery(ctx context.Context, sql string, args []string) ([][]stri
 			emitDBSpan(qErr)
 			return nil, "", qErr
 		}
-		// Broken network connection: close it and retry once if it came from the idle pool.
+		// Broken network connection: close it, drain any other stale idle connections (e.g. after PG failover), and retry with a fresh dial.
 		_ = c.nc.Close()
 		if !isReused {
 			emitDBSpan(qErr)
 			return nil, "", qErr
 		}
+		p.drainIdle()
 	}
 	err := fmt.Errorf("postgres query failed after reconnect")
 	emitDBSpan(err)
@@ -322,6 +324,17 @@ func (p *Pool) acquire(ctx context.Context) (*pgConn, bool, error) {
 	}
 	c, err := dialPG(ctx, p.cfg)
 	return c, false, err
+}
+
+func (p *Pool) drainIdle() {
+	for {
+		select {
+		case c := <-p.idle:
+			_ = c.nc.Close()
+		default:
+			return
+		}
+	}
 }
 
 func (p *Pool) release(c *pgConn) {
