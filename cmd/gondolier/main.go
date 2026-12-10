@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"gondolier/fondamenta/config"
 	"gondolier/fondamenta/trace"
@@ -25,6 +27,13 @@ func main() {
 
 	switch cmd {
 	case "serve":
+		if trace.InitOTLPFromEnv("gondolier") {
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				trace.ShutdownOTLP(ctx)
+			}()
+		}
 		fs := flag.NewFlagSet("serve", flag.ExitOnError)
 		host := fs.String("host", cfg.Host, "bind host")
 		dataDir := fs.String("data-dir", cfg.DataDir, "persistent storage directory (empty for in-memory)")
@@ -44,6 +53,13 @@ func main() {
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: gondolier service <archivio|vaporetto|consiglio|murano|arsenale|campanile|vedetta|doge|ancora|dogana|piazza>")
 			os.Exit(1)
+		}
+		if trace.InitOTLPFromEnv("gondolier-" + os.Args[2]) {
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				trace.ShutdownOTLP(ctx)
+			}()
 		}
 		if err := runSingleService(os.Args[2], cfg); err != nil {
 			slog.Error("service failed", "service", os.Args[2], "err", err)
