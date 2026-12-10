@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/tonypoch/gondolier/compare/v1.1.0...v1.1.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **perf:** eliminate vaporetto transport leak and dogana O(N^2) audit pruning ([#3](https://github.com/tonypoch/gondolier/issues/3)) ([fb3962e](https://github.com/tonypoch/gondolier/commit/fb3962e9c0f28a10ea8d678f521c70ebca39d735))
+* **security:** harden CSP/COOP/CORP/Permissions-Policy headers and add CodeQL/gosec/Trivy/Gitleaks workflow ([32a075e](https://github.com/tonypoch/gondolier/commit/32a075e22c8c00b621ee7a563a33dd5014136c8a))
+
 ## [1.1.0](https://github.com/tonypoch/gondolier/compare/gondolier-v1.0.1...gondolier-v1.1.0) (2026-12-09)
 
 
