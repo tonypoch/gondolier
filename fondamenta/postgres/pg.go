@@ -149,6 +149,83 @@ func (p *Pool) Query(ctx context.Context, sql string, args ...string) ([][]strin
 	return rows, err
 }
 
+// Tx represents a PostgreSQL transaction pinned to a single pooled connection.
+type Tx struct {
+	c *pgConn
+}
+
+// Exec executes a parameterized SQL statement within the transaction.
+func (tx *Tx) Exec(ctx context.Context, sql string, args ...string) (string, error) {
+	_, tag, err := tx.c.execExtended(ctx, sql, args)
+	return tag, err
+}
+
+// Query executes a parameterized SQL query within the transaction.
+func (tx *Tx) Query(ctx context.Context, sql string, args ...string) ([][]string, error) {
+	rows, _, err := tx.c.execExtended(ctx, sql, args)
+	return rows, err
+}
+
+// WithTx executes fn inside an atomic BEGIN ... COMMIT PostgreSQL transaction.
+// If fn returns an error or panics, the transaction is rolled back.
+func (p *Pool) WithTx(ctx context.Context, fn func(tx *Tx) error) (err error) {
+	select {
+	case p.sem <- struct{}{}:
+		defer func() { <-p.sem }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	var c *pgConn
+	var isReused bool
+	for attempt := 0; attempt < 2; attempt++ {
+		c, isReused, err = p.acquire(ctx)
+		if err != nil {
+			return err
+		}
+		if _, _, bErr := c.execExtended(ctx, "BEGIN", nil); bErr != nil {
+			_ = c.nc.Close()
+			if !isReused {
+				return bErr
+			}
+			continue
+		}
+		break
+	}
+	if c == nil {
+		return fmt.Errorf("postgres begin transaction failed after reconnect")
+	}
+
+	tx := &Tx{c: c}
+	committed := false
+	defer func() {
+		if r := recover(); r != nil {
+			_, _, _ = c.execExtended(context.Background(), "ROLLBACK", nil)
+			_ = c.nc.Close()
+			panic(r)
+		}
+		if !committed {
+			if _, _, rbErr := c.execExtended(context.Background(), "ROLLBACK", nil); rbErr != nil {
+				_ = c.nc.Close()
+				return
+			}
+			p.release(c)
+		}
+	}()
+
+	if err = fn(tx); err != nil {
+		return err
+	}
+	if _, _, cErr := c.execExtended(ctx, "COMMIT", nil); cErr != nil {
+		_ = c.nc.Close()
+		committed = true // prevent double-close in defer
+		return cErr
+	}
+	committed = true
+	p.release(c)
+	return nil
+}
+
 func (p *Pool) doQuery(ctx context.Context, sql string, args []string) ([][]string, string, error) {
 	select {
 	case p.sem <- struct{}{}:

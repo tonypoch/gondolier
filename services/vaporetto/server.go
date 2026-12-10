@@ -23,6 +23,7 @@ type Server struct {
 	loadBalancers  *storage.Store[model.LoadBalancer]
 	securityGroups *storage.Store[model.SecurityGroup]
 	tasks          *storage.Store[model.VaporettoTask]
+	taskPruner     *storage.RetentionPruner[model.VaporettoTask]
 	mux            *http.ServeMux
 	k8sClientsMu   sync.Mutex
 	k8sClients     map[string]*cachedK8sClient
@@ -99,8 +100,20 @@ func New(dataDir string) (*Server, error) {
 		loadBalancers:  lbs,
 		securityGroups: secGroups,
 		tasks:          tasks,
-		mux:            http.NewServeMux(),
-		k8sClients:     make(map[string]*cachedK8sClient),
+		taskPruner: storage.NewRetentionPruner(
+			tasks,
+			storage.EnvInt("GONDOLIER_TASK_MAX_ENTRIES", 2000),
+			time.Duration(storage.EnvInt("GONDOLIER_TASK_RETENTION_DAYS", 14))*24*time.Hour,
+			func(t model.VaporettoTask) int64 {
+				if t.EndTime > 0 {
+					return t.EndTime
+				}
+				return t.StartTime
+			},
+			func(t model.VaporettoTask) bool { return !t.Status.Completed },
+		),
+		mux:        http.NewServeMux(),
+		k8sClients: make(map[string]*cachedK8sClient),
 	}
 	s.routes()
 	return s, nil
@@ -264,6 +277,7 @@ func (s *Server) runOps(w http.ResponseWriter, r *http.Request, cloudProvider st
 				task.EndTime = model.NowMillis()
 				s.appendHistory(&task, "ERROR", err.Error())
 				_ = s.tasks.PutNoHistory(task.ID, task)
+				s.taskPruner.RecordWrite()
 				httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 					"id":          task.ID,
 					"resourceUri": "/task/" + task.ID,
@@ -280,6 +294,7 @@ func (s *Server) runOps(w http.ResponseWriter, r *http.Request, cloudProvider st
 	task.EndTime = model.NowMillis()
 	s.appendHistory(&task, "ORCHESTRATION", "Orchestration completed.")
 	_ = s.tasks.PutNoHistory(task.ID, task)
+	s.taskPruner.RecordWrite()
 
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"id":          task.ID,

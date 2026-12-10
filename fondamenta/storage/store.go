@@ -432,6 +432,310 @@ func (s *Store[T]) History(key string, limit int) []T {
 	return out
 }
 
+// Namespace returns the store's storage namespace (e.g. "dogana/audit.json").
+func (s *Store[T]) Namespace() string {
+	return s.namespace
+}
+
+// UsingPostgres reports whether this store persists directly in PostgreSQL.
+func (s *Store[T]) UsingPostgres() bool {
+	return s.usePG && getPG() != nil
+}
+
+// AppendAuditChainPG atomically reserves the next monotonic sequence number and previous hash
+// in PostgreSQL (safe across concurrent multi-replica pods), builds the record payload, inserts it
+// into gondolier_kv, and advances gondolier_audit_head inside a single database transaction.
+// Returns usedPG=false when PostgreSQL is not active.
+func (s *Store[T]) AppendAuditChainPG(
+	ctx context.Context,
+	itemKey string,
+	timestampMs int64,
+	genesisHash string,
+	build func(seq int64, prevHash string) (payload []byte, hash string, err error),
+) (seq int64, prevHash, hash string, usedPG bool, err error) {
+	if !s.usePG {
+		return 0, "", "", false, nil
+	}
+	pg := getPG()
+	if pg == nil {
+		return 0, "", "", false, nil
+	}
+	nowStr := strconv.FormatInt(timestampMs, 10)
+	err = pg.WithTx(ctx, func(tx *postgres.Tx) error {
+		if _, txErr := tx.Exec(ctx,
+			`INSERT INTO gondolier_audit_head (id, seq, last_hash, updated_at)
+			 VALUES (1, 0, $1::text, $2::bigint)
+			 ON CONFLICT (id) DO NOTHING`,
+			genesisHash, nowStr,
+		); txErr != nil {
+			return txErr
+		}
+		rows, txErr := tx.Query(ctx, `SELECT seq::text, last_hash FROM gondolier_audit_head WHERE id = 1 FOR UPDATE`)
+		if txErr != nil {
+			return txErr
+		}
+		var curSeq int64
+		curHash := genesisHash
+		if len(rows) > 0 && len(rows[0]) >= 2 {
+			curSeq, _ = strconv.ParseInt(rows[0][0], 10, 64)
+			if rows[0][1] != "" {
+				curHash = rows[0][1]
+			}
+		}
+		// Seed head from existing pre-migration records if audit_head starts at 0.
+		if curSeq == 0 {
+			seedRows, seedErr := tx.Query(ctx,
+				`SELECT (payload->>'seq')::bigint::text, COALESCE(payload->>'hash', '')
+				 FROM gondolier_kv
+				 WHERE namespace = $1::text AND payload ? 'seq'
+				 ORDER BY (payload->>'seq')::bigint DESC
+				 LIMIT 1`,
+				s.namespace,
+			)
+			if seedErr == nil && len(seedRows) > 0 && len(seedRows[0]) >= 2 {
+				if existingSeq, parseErr := strconv.ParseInt(seedRows[0][0], 10, 64); parseErr == nil && existingSeq > 0 {
+					curSeq = existingSeq
+					if seedRows[0][1] != "" {
+						curHash = seedRows[0][1]
+					}
+				}
+			}
+		}
+
+		nextSeq := curSeq + 1
+		payload, nextHash, bErr := build(nextSeq, curHash)
+		if bErr != nil {
+			return bErr
+		}
+		if _, txErr := tx.Exec(ctx,
+			`INSERT INTO gondolier_kv (namespace, item_key, payload, updated_at)
+			 VALUES ($1::text, $2::text, $3::jsonb, $4::bigint)
+			 ON CONFLICT (namespace, item_key) DO UPDATE
+			 SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
+			s.namespace, itemKey, string(payload), nowStr,
+		); txErr != nil {
+			return txErr
+		}
+		if _, txErr := tx.Exec(ctx,
+			`UPDATE gondolier_audit_head
+			 SET seq = $1::bigint, last_hash = $2::text, updated_at = $3::bigint
+			 WHERE id = 1`,
+			strconv.FormatInt(nextSeq, 10), nextHash, nowStr,
+		); txErr != nil {
+			return txErr
+		}
+		seq = nextSeq
+		prevHash = curHash
+		hash = nextHash
+		return nil
+	})
+	return seq, prevHash, hash, true, err
+}
+
+// Prune deletes items older than maxAge and trims the oldest items beyond maxEntries.
+// When keep != nil, items for which keep(item) returns true are never deleted.
+// On PostgreSQL with keep == nil, pruning runs natively in SQL without loading rows into memory.
+func (s *Store[T]) Prune(maxEntries int, maxAge time.Duration, tsOf func(T) int64, keep func(T) bool) int {
+	now := time.Now().UTC()
+	var cutoff int64
+	if maxAge > 0 {
+		cutoff = now.Add(-maxAge).UnixMilli()
+	}
+
+	if s.usePG {
+		if pg := getPG(); pg != nil {
+			if keep == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				deleted := 0
+				if cutoff > 0 {
+					if tag, err := pg.Exec(ctx,
+						`DELETE FROM gondolier_kv WHERE namespace = $1::text AND updated_at < $2::bigint`,
+						s.namespace, strconv.FormatInt(cutoff, 10),
+					); err == nil {
+						deleted += parseDeleteTag(tag)
+					}
+				}
+				if maxEntries > 0 {
+					if tag, err := pg.Exec(ctx,
+						`DELETE FROM gondolier_kv
+						 WHERE namespace = $1::text
+						   AND item_key NOT IN (
+						     SELECT item_key FROM gondolier_kv
+						     WHERE namespace = $1::text
+						     ORDER BY updated_at DESC, item_key DESC
+						     LIMIT $2::int
+						   )`,
+						s.namespace, strconv.Itoa(maxEntries),
+					); err == nil {
+						deleted += parseDeleteTag(tag)
+					}
+				}
+				return deleted
+			}
+
+			// Filtered PostgreSQL pruning (e.g., protect active executions).
+			all := s.All()
+			type cand struct {
+				key string
+				ts  int64
+			}
+			var prunable []cand
+			protected := 0
+			deleted := 0
+			for k, v := range all {
+				if keep(v) {
+					protected++
+					continue
+				}
+				ts := int64(0)
+				if tsOf != nil {
+					ts = tsOf(v)
+				}
+				if cutoff > 0 && ts > 0 && ts < cutoff {
+					if err := s.Delete(k); err == nil {
+						deleted++
+					}
+					continue
+				}
+				prunable = append(prunable, cand{key: k, ts: ts})
+			}
+			if maxEntries > 0 && protected+len(prunable) > maxEntries {
+				sort.Slice(prunable, func(i, j int) bool {
+					if prunable[i].ts != prunable[j].ts {
+						return prunable[i].ts < prunable[j].ts
+					}
+					return prunable[i].key < prunable[j].key
+				})
+				excess := protected + len(prunable) - maxEntries
+				if excess > len(prunable) {
+					excess = len(prunable)
+				}
+				for i := 0; i < excess; i++ {
+					if err := s.Delete(prunable[i].key); err == nil {
+						deleted++
+					}
+				}
+			}
+			return deleted
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	type cand struct {
+		key string
+		ts  int64
+	}
+	var prunable []cand
+	protected := 0
+	deleted := 0
+	for k, v := range s.items {
+		if keep != nil && keep(v) {
+			protected++
+			continue
+		}
+		ts := int64(0)
+		if tsOf != nil {
+			ts = tsOf(v)
+		}
+		if cutoff > 0 && ts > 0 && ts < cutoff {
+			delete(s.items, k)
+			deleted++
+			continue
+		}
+		prunable = append(prunable, cand{key: k, ts: ts})
+	}
+	if maxEntries > 0 && protected+len(prunable) > maxEntries {
+		sort.Slice(prunable, func(i, j int) bool {
+			if prunable[i].ts != prunable[j].ts {
+				return prunable[i].ts < prunable[j].ts
+			}
+			return prunable[i].key < prunable[j].key
+		})
+		excess := protected + len(prunable) - maxEntries
+		if excess > len(prunable) {
+			excess = len(prunable)
+		}
+		for i := 0; i < excess; i++ {
+			delete(s.items, prunable[i].key)
+			deleted++
+		}
+	}
+	if deleted > 0 {
+		_ = s.flushLocked()
+	}
+	return deleted
+}
+
+func parseDeleteTag(tag string) int {
+	// PostgreSQL DELETE tag format: "DELETE <count>"
+	if len(tag) > 7 && tag[:7] == "DELETE " {
+		if n, err := strconv.Atoi(tag[7:]); err == nil {
+			return n
+		}
+	}
+	return 0
+}
+
+// RetentionPruner throttles retention pruning on high-write stores so pruning runs at most
+// once per interval or every N writes.
+type RetentionPruner[T any] struct {
+	mu          sync.Mutex
+	store       *Store[T]
+	maxEntries  int
+	maxAge      time.Duration
+	interval    time.Duration
+	everyWrites int
+	writes      int
+	lastPrune   time.Time
+	tsOf        func(T) int64
+	keep        func(T) bool
+}
+
+// NewRetentionPruner constructs a throttled retention pruner for store.
+func NewRetentionPruner[T any](store *Store[T], maxEntries int, maxAge time.Duration, tsOf func(T) int64, keep func(T) bool) *RetentionPruner[T] {
+	return &RetentionPruner[T]{
+		store:       store,
+		maxEntries:  maxEntries,
+		maxAge:      maxAge,
+		interval:    5 * time.Minute,
+		everyWrites: 100,
+		lastPrune:   time.Now().UTC(),
+		tsOf:        tsOf,
+		keep:        keep,
+	}
+}
+
+// RecordWrite increments the write counter and triggers pruning if the write or time threshold is reached.
+func (p *RetentionPruner[T]) RecordWrite() int {
+	if p == nil || p.store == nil || (p.maxEntries <= 0 && p.maxAge <= 0) {
+		return 0
+	}
+	now := time.Now().UTC()
+	p.mu.Lock()
+	p.writes++
+	due := p.writes >= p.everyWrites || now.Sub(p.lastPrune) >= p.interval
+	if !due {
+		p.mu.Unlock()
+		return 0
+	}
+	p.writes = 0
+	p.lastPrune = now
+	p.mu.Unlock()
+	return p.store.Prune(p.maxEntries, p.maxAge, p.tsOf, p.keep)
+}
+
+// EnvInt returns a positive integer from env var name or def when unset/invalid.
+func EnvInt(name string, def int) int {
+	if raw := os.Getenv(name); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
 // Count returns the number of stored items.
 func (s *Store[T]) Count() int {
 	if s.usePG {

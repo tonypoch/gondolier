@@ -111,3 +111,40 @@ func TestInMemoryLeasesAcquireRenewExpireAndRelease(t *testing.T) {
 	}
 	ReleaseLease(ctx, key, "holder-1")
 }
+
+func TestStorePruneAgeCountAndProtectedItems(t *testing.T) {
+	type timedDoc struct {
+		ID     string `json:"id"`
+		TS     int64  `json:"ts"`
+		Active bool   `json:"active"`
+	}
+	st, err := New[timedDoc](t.TempDir(), "timed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().UnixMilli()
+	old := now - int64((48*time.Hour)/time.Millisecond)
+
+	_ = st.PutNoHistory("old-done", timedDoc{ID: "old-done", TS: old, Active: false})
+	_ = st.PutNoHistory("old-active", timedDoc{ID: "old-active", TS: old, Active: true})
+	_ = st.PutNoHistory("new-1", timedDoc{ID: "new-1", TS: now - 3000, Active: false})
+	_ = st.PutNoHistory("new-2", timedDoc{ID: "new-2", TS: now - 2000, Active: false})
+	_ = st.PutNoHistory("new-3", timedDoc{ID: "new-3", TS: now - 1000, Active: false})
+
+	deleted := st.Prune(3, 24*time.Hour, func(d timedDoc) int64 { return d.TS }, func(d timedDoc) bool { return d.Active })
+	if deleted != 2 {
+		t.Fatalf("expected 2 deleted (old-done by age + new-1 by count), got %d", deleted)
+	}
+	if _, ok := st.Get("old-active"); !ok {
+		t.Fatalf("protected active item must never be pruned")
+	}
+	if _, ok := st.Get("old-done"); ok {
+		t.Fatalf("expired inactive item should be pruned")
+	}
+	if _, ok := st.Get("new-1"); ok {
+		t.Fatalf("oldest inactive item beyond maxEntries=3 should be pruned")
+	}
+	if st.Count() != 3 {
+		t.Fatalf("expected 3 remaining items, got %d", st.Count())
+	}
+}

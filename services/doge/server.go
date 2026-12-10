@@ -42,6 +42,7 @@ type Server struct {
 	vedetta    *client.Client
 
 	executions     *storage.Store[model.Execution]
+	execPruner     *storage.RetentionPruner[model.Execution]
 	events         *sse.Broker
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
@@ -69,16 +70,28 @@ func New(cfg Config) (*Server, error) {
 	sdCtx, sdCancel := context.WithCancel(context.Background())
 
 	s := &Server{
-		startedAt:      time.Now(),
-		instanceID:     host + "-" + httpx.NewID()[:8],
-		leaseTTL:       6 * time.Second,
-		archivio:       client.New(cfg.ArchivioURL),
-		vaporetto:      client.New(cfg.VaporettoURL),
-		campanile:      client.New(cfg.CampanileURL),
-		arsenale:       client.New(cfg.ArsenaleURL),
-		murano:         client.New(cfg.MuranoURL),
-		vedetta:        client.New(cfg.VedettaURL),
-		executions:     execs,
+		startedAt:  time.Now(),
+		instanceID: host + "-" + httpx.NewID()[:8],
+		leaseTTL:   6 * time.Second,
+		archivio:   client.New(cfg.ArchivioURL),
+		vaporetto:  client.New(cfg.VaporettoURL),
+		campanile:  client.New(cfg.CampanileURL),
+		arsenale:   client.New(cfg.ArsenaleURL),
+		murano:     client.New(cfg.MuranoURL),
+		vedetta:    client.New(cfg.VedettaURL),
+		executions: execs,
+		execPruner: storage.NewRetentionPruner(
+			execs,
+			storage.EnvInt("GONDOLIER_EXECUTION_MAX_ENTRIES", 2000),
+			time.Duration(storage.EnvInt("GONDOLIER_EXECUTION_RETENTION_DAYS", 30))*24*time.Hour,
+			func(e model.Execution) int64 {
+				if e.EndTime > 0 {
+					return e.EndTime
+				}
+				return e.StartTime
+			},
+			func(e model.Execution) bool { return !e.Status.IsComplete() },
+		),
 		events:         sse.NewBroker(),
 		shutdownCtx:    sdCtx,
 		shutdownCancel: sdCancel,
