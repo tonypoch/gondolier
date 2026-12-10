@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/tonypoch/gondolier/compare/v1.2.0...v1.2.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **postgres:** drain stale idle connections on network error after failover and add live k3d HA E2E suite ([#15](https://github.com/tonypoch/gondolier/issues/15)) ([f6d6afa](https://github.com/tonypoch/gondolier/commit/f6d6afaf00be72ce94fb481c6e9eeb2ebce1e1cc))
+
 ## [1.2.0](https://github.com/tonypoch/gondolier/compare/v1.1.1...v1.2.0) (2026-12-10)
 
 
