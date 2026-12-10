@@ -6,17 +6,21 @@ on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   go-quality-and-tests:
     name: Go Format, Vet, Lint, Vulncheck & Race Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: stable
           cache: false
@@ -35,12 +39,12 @@ jobs:
 
       - name: Run staticcheck
         run: |
-          go install honnef.co/go/tools/cmd/staticcheck@latest
+          go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
           staticcheck ./...
 
       - name: Run govulncheck
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           govulncheck ./...
 
       - name: Run unit & integration tests with race detector and coverage
@@ -56,10 +60,15 @@ jobs:
   helm-lint:
     name: Helm Chart Lint & Template Render
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
 
       - name: Lint Helm chart
         run: helm lint ./charts/gondolier
@@ -72,14 +81,19 @@ jobs:
   container-image-scan:
     name: Container Image Security Scan (Trivy)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Build Gondolier container image
         run: docker build -t gondolier:ci .
 
       - name: Scan gondolier:ci with Trivy (fail on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: gondolier:ci
           format: table
@@ -88,19 +102,17 @@ jobs:
           vuln-type: os,library
           severity: HIGH,CRITICAL
 
-      - name: Audit bundled addon images (informational report)
-        run: |
-          for img in $(grep -E '^\s*image:\s*(prom/prometheus|postgres):' charts/gondolier/values.yaml | awk '{print $2}'); do
-            echo "=== Auditing bundled addon image: $img ==="
-            docker run --rm aquasec/trivy:latest image --severity HIGH,CRITICAL --ignore-unfixed --table-mode summary "$img" || true
-          done
-
   compose-e2e:
     name: Distributed Docker Compose E2E
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [go-quality-and-tests]
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Run distributed 11-microservice Compose E2E test
         run: make compose-test
