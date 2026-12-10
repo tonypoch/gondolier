@@ -3,23 +3,29 @@
 # Gondolier Continuous Delivery Platform
 
 [![CI](https://github.com/tonypoch/gondolier/actions/workflows/ci.yml/badge.svg)](https://github.com/tonypoch/gondolier/actions/workflows/ci.yml)
-[![Release](https://github.com/tonypoch/gondolier/actions/workflows/release.yml/badge.svg)](https://github.com/tonypoch/gondolier/actions/workflows/release.yml)
+[![Security](https://github.com/tonypoch/gondolier/actions/workflows/security.yml/badge.svg)](https://github.com/tonypoch/gondolier/actions/workflows/security.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tonypoch/gondolier/badge)](https://scorecard.dev/viewer/?uri=github.com/tonypoch/gondolier)
+[![Release](https://img.shields.io/github/v/release/tonypoch/gondolier)](https://github.com/tonypoch/gondolier/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 ### Quick Install (GHCR / OCI)
 
+- **60-Second k3d Quickstart:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/tonypoch/gondolier/main/scripts/quickstart-k3d.sh | bash
+  ```
 - **Helm Chart (OCI):**
   ```bash
   helm upgrade --install gondolier oci://ghcr.io/tonypoch/charts/gondolier \
-    --version 1.0.1 -n gondolier --create-namespace
+    --version 1.2.0 -n gondolier --create-namespace
   ```
 - **Container Image (multi-arch `linux/amd64,linux/arm64`, Trivy-verified & Cosign-signed):**
   ```bash
-  docker pull ghcr.io/tonypoch/gondolier:1.0.1
+  docker pull ghcr.io/tonypoch/gondolier:1.2.0
   ```
 - **Standalone CLI (`gdl`) & Server Binaries:** Download prebuilt archives and SPDX SBOMs from [GitHub Releases](https://github.com/tonypoch/gondolier/releases).
 - **Kubernetes Operator:** See [tonypoch/gondolier-operator](https://github.com/tonypoch/gondolier-operator) for declarative `GondolierPlatform` CR lifecycle management.
-- **Guides & Contributing:** Start with [docs/getting-started.md](docs/getting-started.md) (`gdl doctor` + `gdl init` canary walkthrough) and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Guides, Security & Contributing:** Start with [docs/getting-started.md](docs/getting-started.md), [SECURITY.md](SECURITY.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 1. Description
 

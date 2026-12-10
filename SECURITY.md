@@ -3,22 +3,28 @@
 ## Supported Versions
 
 | Version | Supported |
-| ------- | --------- |
-| 1.x     | Yes       |
+| --- | --- |
+| `1.2.x` | Yes |
+| `1.1.x` | Security fixes only |
+| `< 1.1` | No |
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/tonypoch/gondolier/security/advisories/new).
+Please **do not** open a public GitHub issue for suspected security vulnerabilities.
 
-Do not open public issues for undisclosed security vulnerabilities. Include:
-- A clear description of the vulnerability and affected component.
-- Steps to reproduce or a proof of concept.
-- Potential impact and any suggested remediation.
+Report vulnerabilities privately using GitHub Security Advisories:
+- https://github.com/tonypoch/gondolier/security/advisories/new
 
-You will receive an acknowledgment within 72 hours.
+Please include:
+- Affected component(s) and version (`gondolier version` / container tag)
+- Clear reproduction steps or proof-of-concept
+- Potential impact and any suggested remediation
 
-## Built-in Security Controls
+We aim to acknowledge reports within **48 hours** and provide an initial triage and remediation timeline within **5 business days**.
 
-- Zero external Go runtime dependencies (Go standard library only).
-- Container images scanned with Trivy (`HIGH`/`CRITICAL` gate) and signed with Cosign + SPDX SBOM.
-- Per-route RBAC (`consiglio`), internal HMAC-SHA256 service authentication, optional TLS/mTLS, AES-256-GCM at-rest encryption, SSRF egress guard (`fondamenta/netguard`), and tamper-evident SHA-256 hash-chain audit logging.
+## Supply-Chain & Security Controls
+
+- **Zero external Go runtime dependencies** (Go standard library only).
+- **Container & binary signing:** All release images (`ghcr.io/tonypoch/gondolier`) and binary checksums are signed keyless with Sigstore Cosign OIDC and accompanied by SPDX SBOMs and SLSA provenance.
+- **Automated CI security gates:** Trivy container & IaC scanning (`HIGH,CRITICAL`), CodeQL (Go + JS), `gosec`, `govulncheck`, Gitleaks, `zizmor`, and OpenSSF Scorecard with all GitHub Actions pinned to 40-char commit SHAs.
+- **Runtime hardening:** Strict CSP (`script-src 'self'`), CSRF double-submit cookies, SSRF egress guard (`netguard`), AES-256-GCM at-rest encryption, HA-safe SHA-256 audit hash chain, internal HMAC auth, and `cert-manager` mTLS.
