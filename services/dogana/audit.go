@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	defaultAuditMaxEntries = 10000
-	auditGenesisHash       = "0000000000000000000000000000000000000000000000000000000000000000"
+	defaultAuditMaxEntries    = 10000
+	defaultAuditPruneInterval = 5 * time.Minute
+	auditPruneBatchSlack      = 100
+	auditGenesisHash          = "0000000000000000000000000000000000000000000000000000000000000000"
 )
 
 // AuditRecord captures a security-relevant event in Dogana without storing request bodies or secrets.
@@ -57,8 +59,11 @@ type auditLogger struct {
 	store         *storage.Store[AuditRecord]
 	retentionDays int
 	maxEntries    int
+	pruneInterval time.Duration
 	lastSeq       int64
 	lastHash      string
+	count         int
+	lastPrune     time.Time
 }
 
 func newAuditLogger(dataDir string, retentionDays int) *auditLogger {
@@ -78,9 +83,13 @@ func newAuditLogger(dataDir string, retentionDays int) *auditLogger {
 		store:         st,
 		retentionDays: retentionDays,
 		maxEntries:    defaultAuditMaxEntries,
+		pruneInterval: defaultAuditPruneInterval,
 		lastHash:      auditGenesisHash,
+		lastPrune:     time.Now().UTC(),
 	}
-	for _, r := range st.List() {
+	existing := st.List()
+	al.count = len(existing)
+	for _, r := range existing {
 		if r.Seq > al.lastSeq {
 			al.lastSeq = r.Seq
 			if r.Hash != "" {
@@ -120,7 +129,10 @@ func (a *auditLogger) Record(rec AuditRecord) {
 	rec.Hash = computeAuditHash(rec)
 	a.lastHash = rec.Hash
 	_ = a.store.PutNoHistory(rec.ID, rec)
-	a.pruneLocked(now)
+	a.count++
+	if a.shouldPruneLocked(now) {
+		a.pruneLocked(now)
+	}
 	a.mu.Unlock()
 
 	slog.Info("audit",
@@ -176,10 +188,32 @@ func (a *auditLogger) VerifyChain() AuditVerifyResult {
 	return res
 }
 
+func (a *auditLogger) shouldPruneLocked(now time.Time) bool {
+	interval := a.pruneInterval
+	if interval <= 0 {
+		interval = defaultAuditPruneInterval
+	}
+	if now.Sub(a.lastPrune) >= interval {
+		return true
+	}
+	if a.maxEntries > 0 {
+		slack := 0
+		if a.maxEntries >= 1000 {
+			slack = auditPruneBatchSlack
+		}
+		if a.count > a.maxEntries+slack {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *auditLogger) pruneLocked(now time.Time) {
+	a.lastPrune = now
 	cutoff := now.Add(-time.Duration(a.retentionDays) * 24 * time.Hour).UnixMilli()
 	all := a.store.List()
 	if len(all) == 0 {
+		a.count = 0
 		return
 	}
 	// Remove records older than retention window.
@@ -192,12 +226,15 @@ func (a *auditLogger) pruneLocked(now time.Time) {
 		kept = append(kept, r)
 	}
 	// Enforce max entries cap (oldest first since IDs are timestamp-prefixed).
-	if len(kept) > a.maxEntries {
-		excess := len(kept) - a.maxEntries
+	remaining := len(kept)
+	if a.maxEntries > 0 && remaining > a.maxEntries {
+		excess := remaining - a.maxEntries
 		for i := 0; i < excess; i++ {
 			_ = a.store.Delete(kept[i].ID)
 		}
+		remaining -= excess
 	}
+	a.count = remaining
 }
 
 func (a *auditLogger) Query(app, user string, sinceMs int64, limit int) []AuditRecord {

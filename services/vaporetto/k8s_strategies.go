@@ -135,7 +135,7 @@ func (s *Server) applyLiveManifestsWithTrafficManagement(
 	tm trafficManagementConfig,
 	task *model.VaporettoTask,
 ) (map[string]any, error) {
-	cli, err := newK8sClient(acc)
+	cli, err := s.getK8sClient(acc)
 	if err != nil {
 		return nil, err
 	}
@@ -674,7 +674,7 @@ func (s *Server) undoLiveRolloutManifest(
 	restoreReplicas int,
 	task *model.VaporettoTask,
 ) error {
-	cli, err := newK8sClient(acc)
+	cli, err := s.getK8sClient(acc)
 	if err != nil {
 		return err
 	}

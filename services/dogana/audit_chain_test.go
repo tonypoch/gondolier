@@ -49,3 +49,31 @@ func TestAuditHashChainDetectsTampering(t *testing.T) {
 		t.Fatalf("expected tampered chain to fail at seq 2, got %+v", res2)
 	}
 }
+
+func TestAuditPruningDeferredUntilCap(t *testing.T) {
+	al := newAuditLogger(t.TempDir(), 30)
+	al.maxEntries = 5
+	initialPrune := al.lastPrune
+
+	for i := 0; i < 5; i++ {
+		al.Record(AuditRecord{User: "admin", Method: "POST", Route: "/test", Status: 200, Result: "allow"})
+	}
+	if !al.lastPrune.Equal(initialPrune) {
+		t.Fatalf("expected no pruning while below maxEntries cap")
+	}
+	if got := len(al.store.List()); got != 5 {
+		t.Fatalf("expected 5 records before cap exceeded, got %d", got)
+	}
+
+	// 6th write exceeds maxEntries=5 -> must prune back to 5.
+	al.Record(AuditRecord{User: "admin", Method: "POST", Route: "/test", Status: 200, Result: "allow"})
+	if al.lastPrune.Equal(initialPrune) {
+		t.Fatalf("expected pruning to run once maxEntries cap was exceeded")
+	}
+	if got := len(al.store.List()); got != 5 {
+		t.Fatalf("expected 5 records after pruning, got %d", got)
+	}
+	if res := al.VerifyChain(); !res.Valid || res.Total != 5 {
+		t.Fatalf("expected valid 5-record chain after pruning, got %+v", res)
+	}
+}

@@ -24,6 +24,8 @@ type Server struct {
 	securityGroups *storage.Store[model.SecurityGroup]
 	tasks          *storage.Store[model.VaporettoTask]
 	mux            *http.ServeMux
+	k8sClientsMu   sync.Mutex
+	k8sClients     map[string]*cachedK8sClient
 }
 
 // New creates a new Vaporetto server with default cloud provider accounts.
@@ -98,6 +100,7 @@ func New(dataDir string) (*Server, error) {
 		securityGroups: secGroups,
 		tasks:          tasks,
 		mux:            http.NewServeMux(),
+		k8sClients:     make(map[string]*cachedK8sClient),
 	}
 	s.routes()
 	return s, nil
@@ -211,11 +214,14 @@ func (s *Server) handleUpsertAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateK8sClient(acc.Name)
 	httpx.WriteJSON(w, http.StatusOK, redactAccount(acc))
 }
 
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
-	_ = s.accounts.Delete(r.PathValue("account"))
+	name := r.PathValue("account")
+	_ = s.accounts.Delete(name)
+	s.invalidateK8sClient(name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

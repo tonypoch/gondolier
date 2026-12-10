@@ -90,6 +90,7 @@ func (s *Server) pollSingleRegistry(ctx context.Context, acc model.DockerRegistr
 	ngCfg.Timeout = 8 * time.Second
 	ngCfg.InsecureSkipVerify = acc.Insecure
 	httpCli := netguard.NewClient(ngCfg)
+	defer httpCli.CloseIdleConnections()
 
 	repos := acc.Repositories
 	if len(repos) == 0 {
