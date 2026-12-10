@@ -168,6 +168,36 @@ func Wrap(serviceName string, h http.Handler) http.Handler {
 			durMs,
 		)
 
+		if r.URL.Path != "/health" && r.URL.Path != "/metrics" || rw.status >= 400 {
+			if trace.OTLPEnabled() {
+				stCode := trace.StatusOK
+				stMsg := ""
+				if rw.status >= 500 {
+					stCode = trace.StatusError
+					stMsg = http.StatusText(rw.status)
+				}
+				trace.RecordSpan(trace.Span{
+					ServiceName:  "gondolier-" + serviceName,
+					TraceID:      tc.TraceID,
+					SpanID:       tc.SpanID,
+					ParentSpanID: tc.ParentSpanID,
+					Name:         r.Method + " " + r.URL.Path,
+					Kind:         trace.SpanKindServer,
+					StartTime:    start,
+					EndTime:      time.Now(),
+					Attributes: []trace.Attr{
+						{Key: "http.request.method", Value: r.Method},
+						{Key: "url.path", Value: r.URL.Path},
+						{Key: "http.response.status_code", Value: rw.status},
+						{Key: "gondolier.service", Value: serviceName},
+						{Key: "gondolier.request_id", Value: reqID},
+					},
+					StatusCode:    stCode,
+					StatusMessage: stMsg,
+				})
+			}
+		}
+
 		if r.URL.Path != "/health" {
 			slog.DebugContext(r.Context(), "http request",
 				"service", serviceName,

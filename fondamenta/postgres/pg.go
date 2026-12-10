@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gondolier/fondamenta/trace"
 )
 
 // Config holds parsed PostgreSQL connection parameters.
@@ -227,35 +229,89 @@ func (p *Pool) WithTx(ctx context.Context, fn func(tx *Tx) error) (err error) {
 }
 
 func (p *Pool) doQuery(ctx context.Context, sql string, args []string) ([][]string, string, error) {
+	var spanStart time.Time
+	var childTC trace.Context
+	traceActive := false
+	if trace.OTLPEnabled() {
+		if parentTC, ok := trace.FromContext(ctx); ok {
+			childTC = trace.NewChild(parentTC)
+			spanStart = time.Now()
+			traceActive = true
+		}
+	}
+	emitDBSpan := func(qErr error) {
+		if !traceActive {
+			return
+		}
+		op := sqlOperation(sql)
+		st := trace.StatusOK
+		stMsg := ""
+		if qErr != nil {
+			st = trace.StatusError
+			stMsg = qErr.Error()
+		}
+		trace.RecordSpan(trace.Span{
+			TraceID:      childTC.TraceID,
+			SpanID:       childTC.SpanID,
+			ParentSpanID: childTC.ParentSpanID,
+			Name:         "postgresql." + strings.ToLower(op),
+			Kind:         trace.SpanKindClient,
+			StartTime:    spanStart,
+			EndTime:      time.Now(),
+			Attributes: []trace.Attr{
+				{Key: "db.system", Value: "postgresql"},
+				{Key: "db.operation", Value: op},
+				{Key: "db.name", Value: p.cfg.Database},
+			},
+			StatusCode:    st,
+			StatusMessage: stMsg,
+		})
+	}
+
 	select {
 	case p.sem <- struct{}{}:
 		defer func() { <-p.sem }()
 	case <-ctx.Done():
+		emitDBSpan(ctx.Err())
 		return nil, "", ctx.Err()
 	}
 
 	for attempt := 0; attempt < 2; attempt++ {
 		c, isReused, err := p.acquire(ctx)
 		if err != nil {
+			emitDBSpan(err)
 			return nil, "", err
 		}
 		rows, tag, qErr := c.execExtended(ctx, sql, args)
 		if qErr == nil {
 			p.release(c)
+			emitDBSpan(nil)
 			return rows, tag, nil
 		}
 		// If it was a SQL-level error (not a broken TCP socket), connection is still valid!
 		if _, isPG := qErr.(*pgError); isPG {
 			p.release(c)
+			emitDBSpan(qErr)
 			return nil, "", qErr
 		}
 		// Broken network connection: close it and retry once if it came from the idle pool.
 		_ = c.nc.Close()
 		if !isReused {
+			emitDBSpan(qErr)
 			return nil, "", qErr
 		}
 	}
-	return nil, "", fmt.Errorf("postgres query failed after reconnect")
+	err := fmt.Errorf("postgres query failed after reconnect")
+	emitDBSpan(err)
+	return nil, "", err
+}
+
+func sqlOperation(sql string) string {
+	fields := strings.Fields(sql)
+	if len(fields) == 0 {
+		return "QUERY"
+	}
+	return strings.ToUpper(fields[0])
 }
 
 func (p *Pool) acquire(ctx context.Context) (*pgConn, bool, error) {

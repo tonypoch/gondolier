@@ -96,7 +96,10 @@ function switchView(view) {
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   refreshAll();
   if (view === 'templates') refreshTemplatesAndRepos();
-  if (view === 'config') loadAuditLog();
+  if (view === 'config') {
+    loadAuditLog();
+    renderAccountsPanel();
+  }
 }
 
 function onAppChange() {
@@ -146,6 +149,7 @@ async function refreshAll() {
     cachedExecs = execs || [];
     cachedSGs = sgs || [];
     cachedAccounts = accounts || [];
+    renderAccountsPanel();
 
     if (!currentApp && cachedApps.length > 0) currentApp = cachedApps[0].name;
 
@@ -993,6 +997,7 @@ function addVisualStage() {
     bakeManifest: { name: 'Bake K8s Manifest', config: { templateRenderer: 'HELM3', outputName: app, namespace: 'staging', overrides: { replicas: 2, image: 'gondolier:1.0.0', port: 7107 } } },
     deployManifest: { name: 'Deploy K8s Manifest', config: { account: 'k8s-local', namespace: 'staging', name: app, replicas: 2, image: 'gondolier:1.0.0' } },
     scaleManifest: { name: 'Scale K8s Manifest', config: { account: 'k8s-local', namespace: 'staging', manifestName: 'deployment ' + app, replicas: 4 } },
+    trafficSplit: { name: 'Gateway API Traffic Split', config: { account: 'k8s-local', namespace: 'default', routeName: app + '-route', port: 80, backends: [{ serviceName: app + '-stable', weight: 90 }, { serviceName: app + '-canary', weight: 10 }] } },
     undoRolloutManifest: { name: 'Undo Rollout Manifest', config: { account: 'k8s-local', namespace: 'staging', manifestName: 'deployment ' + app } },
     rollbackCluster: { name: 'Rollback Cluster', config: { account: 'local-dev', region: 'us-east-1', cluster: app + '-staging' } },
     manualJudgment: { name: 'Manual Approval', config: { instructions: 'Approve rollout to next environment?', rollbackOnStop: false } },
@@ -1482,11 +1487,183 @@ async function loadAuditLog() {
         <td><code>${escapeHtml(a.method || '')}</code></td>
         <td><code>${escapeHtml(a.route || a.path || '')}</code> ${a.resource ? `<span class="muted">(${escapeHtml(a.resource)})</span>` : ''}</td>
         <td>${a.status || '-'}</td>
-        <td>${statusPill(a.result === 'ALLOWED' ? 'SUCCEEDED' : 'TERMINAL')}</td>
+        <td>${statusPill(['allow', 'login', 'logout', 'ALLOWED'].includes(a.result) ? 'SUCCEEDED' : 'TERMINAL')}</td>
       </tr>
     `).join('') || '<tr><td colspan="6" class="muted">No audit records found.</td></tr>';
   } catch (e) {
     tbody.innerHTML = `<tr><td colspan="6" class="muted">Audit log unavailable (${escapeHtml(e.message)}).</td></tr>`;
+  }
+}
+
+async function verifyAuditChain() {
+  const badge = document.getElementById('gdlAuditVerifyBadge');
+  if (!badge) return;
+  badge.textContent = 'Verifying...';
+  badge.style.color = '';
+  try {
+    const res = await api('/audit/verify');
+    if (res && res.valid) {
+      const h = (res.lastHash || '').slice(0, 10);
+      badge.textContent = `✓ Chain Valid · ${res.total || 0} records · seq #${res.lastSeq || 0}${h ? ' · ' + h : ''}`;
+      badge.style.color = '#1f883d';
+    } else {
+      badge.textContent = `✗ Chain Broken at seq ${res?.brokenAtSeq || '?'}: ${res?.error || 'mismatch'}`;
+      badge.style.color = '#cf222e';
+    }
+  } catch (e) {
+    badge.textContent = `Verify unavailable: ${e.message}`;
+    badge.style.color = '#bf8700';
+  }
+}
+
+function renderAccountsPanel() {
+  const tbody = document.getElementById('gdlAccountsTable');
+  if (tbody) {
+    tbody.innerHTML = (cachedAccounts || []).map(a => {
+      const nsList = (a.allowedNamespaces && a.allowedNamespaces.length)
+        ? a.allowedNamespaces.join(', ')
+        : ((a.namespaces && a.namespaces.length) ? a.namespaces.join(', ') : '*');
+      const mode = a.liveKubernetes ? 'Live K8s API' : (a.cloudProvider === 'kubernetes' ? 'Simulated' : (a.cloudProvider || a.type || 'local'));
+      const canDel = !['local-dev', 'k8s-local', 'aws-prod'].includes(a.name);
+      return `
+        <tr>
+          <td>${accountTag(escapeHtml(a.name))}</td>
+          <td><code>${escapeHtml(a.cloudProvider || a.type || '')}</code></td>
+          <td>${escapeHtml(a.environment || '-')}</td>
+          <td><code>${escapeHtml(nsList)}</code></td>
+          <td>${escapeHtml(mode)}</td>
+          <td>${canDel ? `<button class="btn btn-default btn-xs" data-onclick="deleteClusterAccount('${escapeHtml(a.name)}')">Delete</button>` : '<span class="muted">default</span>'}</td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="6" class="muted">No cloud accounts registered.</td></tr>';
+  }
+  const gwSel = document.getElementById('gdlGwAccount');
+  if (gwSel) {
+    const prev = gwSel.value;
+    const k8sAccs = (cachedAccounts || []).filter(a => (a.cloudProvider || a.type) === 'kubernetes');
+    const list = k8sAccs.length ? k8sAccs : (cachedAccounts || []);
+    gwSel.innerHTML = list.map(a => `<option value="${escapeHtml(a.name)}">${escapeHtml(a.name)}</option>`).join('');
+    if (prev && list.some(a => a.name === prev)) gwSel.value = prev;
+  }
+}
+
+async function saveClusterAccount() {
+  const name = (document.getElementById('gdlAccName')?.value || '').trim();
+  if (!name) return toast('Account name is required');
+  const env = (document.getElementById('gdlAccEnv')?.value || 'prod').trim();
+  const allowedRaw = (document.getElementById('gdlAccAllowedNS')?.value || '').trim();
+  const allowedNamespaces = allowedRaw ? allowedRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
+  const context = (document.getElementById('gdlAccContext')?.value || '').trim();
+  const apiServerUrl = (document.getElementById('gdlAccServer')?.value || '').trim();
+  const kubeconfig = (document.getElementById('gdlAccKubeconfig')?.value || '').trim();
+  const liveKubernetes = !!document.getElementById('gdlAccLiveK8s')?.checked;
+  const payload = {
+    name,
+    type: 'kubernetes',
+    cloudProvider: 'kubernetes',
+    environment: env,
+    accountType: env,
+    providerVersion: 'v2',
+    liveKubernetes,
+    namespaces: allowedNamespaces.length ? allowedNamespaces : ['default'],
+    allowedNamespaces,
+    context,
+    apiServerUrl,
+    kubeconfig
+  };
+  try {
+    await api('/credentials', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Saved Kubernetes account: ' + name);
+    document.getElementById('gdlAccKubeconfig').value = '';
+    await refreshAll();
+    renderAccountsPanel();
+  } catch (e) {
+    toast('Account save failed: ' + e.message);
+  }
+}
+
+async function deleteClusterAccount(name) {
+  if (!name) return;
+  try {
+    await api('/credentials/' + encodeURIComponent(name), { method: 'DELETE' });
+    toast('Deleted account: ' + name);
+    await refreshAll();
+    renderAccountsPanel();
+  } catch (e) {
+    toast('Delete failed: ' + e.message);
+  }
+}
+
+async function syncKubernetesAccounts() {
+  try {
+    const res = await api('/kubernetes/sync', { method: 'POST', body: '{}' });
+    toast(`Synced ${res?.syncedAccounts ?? 0} Kubernetes account(s)`);
+    await refreshAll();
+    renderAccountsPanel();
+  } catch (e) {
+    toast('K8s sync failed: ' + e.message);
+  }
+}
+
+function onTrafficSplitSlider(canaryVal) {
+  const c = Math.max(0, Math.min(100, parseInt(canaryVal, 10) || 0));
+  const s = 100 - c;
+  const elS = document.getElementById('gdlGwStablePct');
+  const elC = document.getElementById('gdlGwCanaryPct');
+  const barS = document.getElementById('gdlTrafficBarStable');
+  const barC = document.getElementById('gdlTrafficBarCanary');
+  if (elS) elS.textContent = s + '%';
+  if (elC) elC.textContent = c + '%';
+  if (barS) barS.style.width = s + '%';
+  if (barC) barC.style.width = c + '%';
+}
+
+function setTrafficSplitPreset(canaryPct) {
+  const slider = document.getElementById('gdlGwSlider');
+  if (slider) slider.value = String(canaryPct);
+  onTrafficSplitSlider(canaryPct);
+}
+
+async function applyTrafficSplit() {
+  const account = (document.getElementById('gdlGwAccount')?.value || '').trim();
+  const namespace = (document.getElementById('gdlGwNamespace')?.value || 'default').trim();
+  const routeName = (document.getElementById('gdlGwRoute')?.value || '').trim();
+  const stableSvc = (document.getElementById('gdlGwStableSvc')?.value || '').trim();
+  const canarySvc = (document.getElementById('gdlGwCanarySvc')?.value || '').trim();
+  const port = parseInt(document.getElementById('gdlGwPort')?.value || '80', 10) || 80;
+  const canaryWeight = Math.max(0, Math.min(100, parseInt(document.getElementById('gdlGwSlider')?.value || '0', 10) || 0));
+  const stableWeight = 100 - canaryWeight;
+  if (!account || !routeName || !stableSvc || !canarySvc) {
+    return toast('Account, HTTPRoute name, Stable Service, and Canary Service are required');
+  }
+  const outEl = document.getElementById('gdlGwOutput');
+  try {
+    const res = await api('/kubernetes/ops', {
+      method: 'POST',
+      body: JSON.stringify([{
+        trafficSplit: {
+          account,
+          namespace,
+          routeName,
+          port,
+          backends: [
+            { serviceName: stableSvc, weight: stableWeight },
+            { serviceName: canarySvc, weight: canaryWeight }
+          ]
+        }
+      }])
+    });
+    toast(`Shifted ${routeName}: ${stableWeight}% / ${canaryWeight}%`);
+    if (outEl) {
+      outEl.classList.remove('hidden');
+      outEl.textContent = JSON.stringify(res, null, 2);
+    }
+  } catch (e) {
+    toast('Traffic split failed: ' + e.message);
+    if (outEl) {
+      outEl.classList.remove('hidden');
+      outEl.textContent = 'Error: ' + e.message;
+    }
   }
 }
 async function pauseExec(id) { await api(`/pipelines/${id}/pause`, { method: 'PUT' }); refreshAll(); }
@@ -1744,20 +1921,22 @@ function oidcLogin() { window.location.href = '/api/auth/oidc/login'; }
 
 const GDL_UI_ACTIONS = {
   addExpectedArtifact, addPipelineNotification, addVisualStage, addVisualTrigger,
-  cancelExec, closePipelineHistory, createApp, deletePipelineRepo,
+  applyTrafficSplit, cancelExec, closePipelineHistory, createApp,
+  deleteClusterAccount, deletePipelineRepo,
   editExistingPipeline, fireWebhook, forceReconcile, judge, jumpToHit,
   loadAuditLog, loadStageLogs, loadTemplate, oidcLogin, oidcLogout, onAppChange,
-  onGlobalSearch, openNewPipelineBuilder, openPipelineHistory, pauseExec,
-  planPipelineTemplate, quickDeploy, refreshAll, refreshTemplatesAndRepos,
+  onGlobalSearch, onTrafficSplitSlider, openNewPipelineBuilder, openPipelineHistory,
+  pauseExec, planPipelineTemplate, quickDeploy, refreshAll, refreshTemplatesAndRepos,
   removeExpectedArtifact, removePipelineNotification, removeVisualStage,
-  removeVisualTrigger, renderClustersView, renderHistoryDiff,
+  removeVisualTrigger, renderAccountsPanel, renderClustersView, renderHistoryDiff,
   renderNotificationsEditor, renderStageLogsDOM, renderVisualBuilder,
   restartStage, restoreSelectedRevision, resumeExec, rollbackCluster,
-  runCanary, savePipeline, savePipelineRepo, savePipelineTemplate,
+  runCanary, saveClusterAccount, savePipeline, savePipelineRepo, savePipelineTemplate,
   selectSG, selectStage, sendTestNotification, setDiffMode, setEditorMode,
-  setNotifCustomMsg, sgOp, sgResize, switchView, syncPipelineRepo,
+  setNotifCustomMsg, setTrafficSplitPreset, sgOp, sgResize, switchView,
+  syncKubernetesAccounts, syncPipelineRepo,
   toggleNotifWhen, togglePipelineEditor, toggleStageDep, toggleTheme,
-  triggerBuild, triggerPipeline
+  triggerBuild, triggerPipeline, verifyAuditChain
 };
 
 function gdlSplitOutsideQuotes(str, delim) {

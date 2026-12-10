@@ -560,6 +560,7 @@
                     <option value="bakeManifest">Bake K8s Manifest (Helm / Kustomize)</option>
                     <option value="deployManifest">Deploy K8s Manifest</option>
                     <option value="scaleManifest">Scale K8s Manifest</option>
+                    <option value="trafficSplit">Gateway API Traffic Split (HTTPRoute)</option>
                     <option value="undoRolloutManifest">Undo Rollout Manifest (Rollback)</option>
                     <option value="rollbackCluster">Rollback Server Group Cluster</option>
                     <option value="manualJudgment">Manual Judgment Approval</option>
@@ -820,12 +821,79 @@
           <tbody id="servicesTable"></tbody>
         </table>
       </div>
+      <div class="gdl-panel" id="gdlAccountsPanel">
+        <div class="gdl-panel-header">
+          <span>Multi-Cluster Cloud &amp; Kubernetes Accounts (Vaporetto)</span>
+          <div class="row">
+            <button class="btn btn-default btn-xs" data-onclick="syncKubernetesAccounts()">↻ Sync K8s Clusters</button>
+          </div>
+        </div>
+        <div class="gdl-panel-body">
+          <table style="margin-bottom:14px;">
+            <thead><tr><th>Account</th><th>Provider</th><th>Environment</th><th>Allowed Namespaces</th><th>Mode</th><th>Actions</th></tr></thead>
+            <tbody id="gdlAccountsTable"><tr><td colspan="6" class="muted">Loading accounts...</td></tr></tbody>
+          </table>
+          <div style="border-top:1px solid var(--gdl-border); padding-top:12px;">
+            <strong style="font-size:12px;">Register / Update Kubernetes Cluster Account</strong>
+            <div class="row" style="margin-top:8px; gap:8px; flex-wrap:wrap;">
+              <input id="gdlAccName" placeholder="Account name (e.g. k8s-prod-eu)" style="max-width:190px;">
+              <input id="gdlAccEnv" placeholder="Environment (prod/staging)" value="prod" style="max-width:150px;">
+              <input id="gdlAccAllowedNS" placeholder="Allowed namespaces (comma-sep, e.g. apps,staging)" style="min-width:240px; flex:1;">
+              <input id="gdlAccContext" placeholder="Kubeconfig context (optional)" style="max-width:180px;">
+              <input id="gdlAccServer" placeholder="API Server URL (optional if kubeconfig set)" style="min-width:220px; flex:1;">
+            </div>
+            <textarea id="gdlAccKubeconfig" style="min-height:84px; margin-top:8px;" placeholder="Paste kubeconfig YAML/JSON (encrypted at rest via AES-256-GCM in Vaporetto)..."></textarea>
+            <div class="row" style="margin-top:8px; justify-content:space-between;">
+              <label style="font-size:12px;"><input type="checkbox" id="gdlAccLiveK8s" checked> Live Kubernetes API</label>
+              <button class="btn btn-xs" data-onclick="saveClusterAccount()">+ Save Cluster Account</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gdl-panel" id="gdlGatewayPanel">
+        <div class="gdl-panel-header">
+          <span>Gateway API Traffic Splitting (HTTPRoute · Live Shift)</span>
+        </div>
+        <div class="gdl-panel-body">
+          <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <select id="gdlGwAccount" style="width:auto; min-width:150px;"></select>
+            <input id="gdlGwNamespace" placeholder="Namespace" value="default" style="max-width:130px;">
+            <input id="gdlGwRoute" placeholder="HTTPRoute name (e.g. demo-route)" style="max-width:190px;">
+            <input id="gdlGwStableSvc" placeholder="Stable Service (e.g. demo-stable)" style="max-width:190px;">
+            <input id="gdlGwCanarySvc" placeholder="Canary Service (e.g. demo-canary)" style="max-width:190px;">
+            <input id="gdlGwPort" type="number" value="80" min="1" max="65535" style="max-width:85px;" title="Backend Service Port">
+          </div>
+          <div class="row" style="gap:12px; align-items:center; margin-bottom:8px;">
+            <span style="font-size:12px; min-width:110px;">Stable: <strong id="gdlGwStablePct">90%</strong></span>
+            <input type="range" id="gdlGwSlider" min="0" max="100" value="10" style="flex:1;" data-oninput="onTrafficSplitSlider(this.value)">
+            <span style="font-size:12px; min-width:110px; text-align:right;">Canary: <strong id="gdlGwCanaryPct">10%</strong></span>
+          </div>
+          <div style="display:flex; height:12px; border-radius:6px; overflow:hidden; background:var(--gdl-border); margin-bottom:10px;">
+            <div id="gdlTrafficBarStable" style="width:90%; background:#1f883d; transition:width 0.15s;"></div>
+            <div id="gdlTrafficBarCanary" style="width:10%; background:#bf8700; transition:width 0.15s;"></div>
+          </div>
+          <div class="row" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <div class="row" style="gap:6px;">
+              <button class="btn btn-default btn-xs" data-onclick="setTrafficSplitPreset(0)">100 / 0 (Rollback)</button>
+              <button class="btn btn-default btn-xs" data-onclick="setTrafficSplitPreset(10)">90 / 10</button>
+              <button class="btn btn-default btn-xs" data-onclick="setTrafficSplitPreset(50)">50 / 50</button>
+              <button class="btn btn-default btn-xs" data-onclick="setTrafficSplitPreset(100)">0 / 100 (Promote)</button>
+            </div>
+            <button class="btn btn-xs" data-onclick="applyTrafficSplit()">Apply HTTPRoute Weights</button>
+          </div>
+          <pre id="gdlGwOutput" class="hidden" style="margin-top:8px; max-height:140px; overflow:auto;"></pre>
+        </div>
+      </div>
+
       <div class="gdl-panel" id="gdlAuditPanel">
         <div class="gdl-panel-header">
           <span>Security Audit Log (Dogana · Admin)</span>
           <div class="row">
+            <span id="gdlAuditVerifyBadge" class="muted" style="font-size:12px;"></span>
             <input id="gdlAuditAppFilter" placeholder="Filter app" style="max-width:130px; padding:2px 6px; font-size:12px;">
             <input id="gdlAuditUserFilter" placeholder="Filter user" style="max-width:130px; padding:2px 6px; font-size:12px;">
+            <button class="btn btn-xs" data-onclick="verifyAuditChain()">✓ Verify Chain</button>
             <button class="btn btn-default btn-xs" data-onclick="loadAuditLog()">↻ Load Audit</button>
           </div>
         </div>

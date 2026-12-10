@@ -65,10 +65,54 @@ func (c *Client) DoJSONWithHeaders(ctx context.Context, method, path string, in 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+
+	var spanStart time.Time
+	var childTC trace.Context
+	hasSpan := false
+	if trace.OTLPEnabled() {
+		if parentTC, ok := trace.FromContext(ctx); ok {
+			childTC = trace.NewChild(parentTC)
+			ctx = trace.WithContext(ctx, childTC)
+			req = req.WithContext(ctx)
+			spanStart = time.Now()
+			hasSpan = true
+		}
+	}
 	trace.Inject(ctx, req.Header)
 	httpx.SignInternalRequest(req)
 
 	resp, err := c.HTTPClient.Do(req)
+	if hasSpan && trace.OTLPEnabled() {
+		statusCode := 0
+		st := trace.StatusOK
+		stMsg := ""
+		if err != nil {
+			st = trace.StatusError
+			stMsg = err.Error()
+		} else if resp != nil {
+			statusCode = resp.StatusCode
+			if resp.StatusCode >= 500 {
+				st = trace.StatusError
+				stMsg = http.StatusText(resp.StatusCode)
+			}
+		}
+		trace.RecordSpan(trace.Span{
+			TraceID:      childTC.TraceID,
+			SpanID:       childTC.SpanID,
+			ParentSpanID: childTC.ParentSpanID,
+			Name:         "HTTP " + method + " " + path,
+			Kind:         trace.SpanKindClient,
+			StartTime:    spanStart,
+			EndTime:      time.Now(),
+			Attributes: []trace.Attr{
+				{Key: "http.request.method", Value: method},
+				{Key: "url.full", Value: url},
+				{Key: "http.response.status_code", Value: statusCode},
+			},
+			StatusCode:    st,
+			StatusMessage: stMsg,
+		})
+	}
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, url, err)
 	}
