@@ -54,6 +54,25 @@ var SchemaMigrations = []Migration{
 			)`,
 		},
 	},
+	{
+		Version: 4,
+		Name:    "create_gondolier_audit_head",
+		Stmts: []string{
+			`CREATE TABLE IF NOT EXISTS gondolier_audit_head (
+				id         INT PRIMARY KEY,
+				seq        BIGINT NOT NULL,
+				last_hash  TEXT NOT NULL,
+				updated_at BIGINT NOT NULL
+			)`,
+		},
+	},
+	{
+		Version: 5,
+		Name:    "index_gondolier_kv_ns_updated",
+		Stmts: []string{
+			`CREATE INDEX IF NOT EXISTS idx_gondolier_kv_ns_updated ON gondolier_kv (namespace, updated_at DESC, item_key DESC)`,
+		},
+	},
 }
 
 // ApplyMigrations creates the migration tracking table and applies any pending SchemaMigrations in order.

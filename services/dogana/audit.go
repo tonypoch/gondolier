@@ -1,8 +1,10 @@
 package dogana
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -122,18 +124,40 @@ func (a *auditLogger) Record(rec AuditRecord) {
 		rec.ID = fmt.Sprintf("%020d-%s", now.UnixNano(), httpx.NewID()[:8])
 	}
 
-	a.mu.Lock()
-	a.lastSeq++
-	rec.Seq = a.lastSeq
-	rec.PrevHash = a.lastHash
-	rec.Hash = computeAuditHash(rec)
-	a.lastHash = rec.Hash
-	_ = a.store.PutNoHistory(rec.ID, rec)
-	a.count++
-	if a.shouldPruneLocked(now) {
-		a.pruneLocked(now)
+	if a.store.UsingPostgres() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		seq, prevHash, hash, usedPG, err := a.store.AppendAuditChainPG(
+			ctx, rec.ID, rec.Timestamp, auditGenesisHash,
+			func(nextSeq int64, pHash string) ([]byte, string, error) {
+				rec.Seq = nextSeq
+				rec.PrevHash = pHash
+				rec.Hash = computeAuditHash(rec)
+				b, mErr := json.Marshal(rec)
+				return b, rec.Hash, mErr
+			},
+		)
+		cancel()
+		if usedPG && err == nil {
+			rec.Seq = seq
+			rec.PrevHash = prevHash
+			rec.Hash = hash
+			a.mu.Lock()
+			if seq > a.lastSeq {
+				a.lastSeq = seq
+				a.lastHash = hash
+			}
+			a.count++
+			if a.shouldPruneLocked(now) {
+				a.pruneLocked(now)
+			}
+			a.mu.Unlock()
+		} else {
+			// Fallback to local mutex path if PG unexpectedly failed.
+			a.recordLocal(&rec, now)
+		}
+	} else {
+		a.recordLocal(&rec, now)
 	}
-	a.mu.Unlock()
 
 	slog.Info("audit",
 		"audit_id", rec.ID,
@@ -208,33 +232,32 @@ func (a *auditLogger) shouldPruneLocked(now time.Time) bool {
 	return false
 }
 
+func (a *auditLogger) recordLocal(rec *AuditRecord, now time.Time) {
+	a.mu.Lock()
+	a.lastSeq++
+	rec.Seq = a.lastSeq
+	rec.PrevHash = a.lastHash
+	rec.Hash = computeAuditHash(*rec)
+	a.lastHash = rec.Hash
+	_ = a.store.PutNoHistory(rec.ID, *rec)
+	a.count++
+	if a.shouldPruneLocked(now) {
+		a.pruneLocked(now)
+	}
+	a.mu.Unlock()
+}
+
 func (a *auditLogger) pruneLocked(now time.Time) {
 	a.lastPrune = now
-	cutoff := now.Add(-time.Duration(a.retentionDays) * 24 * time.Hour).UnixMilli()
-	all := a.store.List()
-	if len(all) == 0 {
-		a.count = 0
-		return
-	}
-	// Remove records older than retention window.
-	kept := make([]AuditRecord, 0, len(all))
-	for _, r := range all {
-		if r.Timestamp < cutoff {
-			_ = a.store.Delete(r.ID)
-			continue
+	maxAge := time.Duration(a.retentionDays) * 24 * time.Hour
+	deleted := a.store.Prune(a.maxEntries, maxAge, func(r AuditRecord) int64 { return r.Timestamp }, nil)
+	if deleted > 0 {
+		if a.count > deleted {
+			a.count -= deleted
+		} else {
+			a.count = a.store.Count()
 		}
-		kept = append(kept, r)
 	}
-	// Enforce max entries cap (oldest first since IDs are timestamp-prefixed).
-	remaining := len(kept)
-	if a.maxEntries > 0 && remaining > a.maxEntries {
-		excess := remaining - a.maxEntries
-		for i := 0; i < excess; i++ {
-			_ = a.store.Delete(kept[i].ID)
-		}
-		remaining -= excess
-	}
-	a.count = remaining
 }
 
 func (a *auditLogger) Query(app, user string, sinceMs int64, limit int) []AuditRecord {

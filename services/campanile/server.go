@@ -40,6 +40,7 @@ type Server struct {
 	archivio      *client.Client
 	doge          *client.Client
 	events        *storage.Store[model.Event]
+	eventPruner   *storage.RetentionPruner[model.Event]
 	notifications *storage.Store[NotificationRecord]
 	httpClient    *http.Client
 	limiter       *webhookLimiter
@@ -74,11 +75,18 @@ func New(dataDir, archivioURL, dogeURL string) (*Server, error) {
 		host = "campanile"
 	}
 	s := &Server{
-		startedAt:     time.Now(),
-		instanceID:    host + "-" + httpx.NewID()[:8],
-		archivio:      client.New(archivioURL),
-		doge:          client.New(dogeURL),
-		events:        events,
+		startedAt:  time.Now(),
+		instanceID: host + "-" + httpx.NewID()[:8],
+		archivio:   client.New(archivioURL),
+		doge:       client.New(dogeURL),
+		events:     events,
+		eventPruner: storage.NewRetentionPruner(
+			events,
+			storage.EnvInt("GONDOLIER_EVENT_MAX_ENTRIES", 5000),
+			time.Duration(storage.EnvInt("GONDOLIER_EVENT_RETENTION_DAYS", 30))*24*time.Hour,
+			func(e model.Event) int64 { return e.Details.Created },
+			nil,
+		),
 		notifications: notifs,
 		httpClient:    httpCli,
 		limiter:       newWebhookLimiter(),
@@ -145,6 +153,7 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 		ev.Details.Created = model.NowMillis()
 	}
 	_ = s.events.PutNoHistory(ev.ID, ev)
+	s.eventPruner.RecordWrite()
 
 	triggered := s.processEvent(r.Context(), ev)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
@@ -175,6 +184,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	_ = s.events.PutNoHistory(ev.ID, ev)
+	s.eventPruner.RecordWrite()
 	triggered := s.processEvent(r.Context(), ev)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"eventId":   ev.ID,

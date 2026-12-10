@@ -316,6 +316,7 @@ func (s *Server) runExecution(ctx context.Context, execID string, ctrl *execCont
 		}
 	}
 	s.saveExec(final)
+	s.execPruner.RecordWrite()
 	metrics.Default().IncCounter(
 		"gondolier_doge_executions_total",
 		"Total completed pipeline executions in Doge.",
